@@ -62,7 +62,7 @@ internal static class TestDaxModelBuilder
         var partition = new Partition(table)
         {
             PartitionName = new DaxName(name),
-            State = Partition.PartitionState.Read,
+            State = Partition.PartitionState.Ready,
             Type = Partition.PartitionType.M,
             Mode = Partition.PartitionMode.Import
         };
