@@ -305,7 +305,7 @@ jobs:
           set -euo pipefail
           cd artifacts
           if [[ -f "tx-${RID}.zip" ]]; then
-            unzip -q "tx-${RID}.zip"
+            pwsh -NoProfile -Command 'Expand-Archive -LiteralPath "tx-$env:RID.zip" -DestinationPath .'
             tx="tx-${RID}/tx.exe"
           else
             tar -xzf "tx-${RID}.tar.gz"
