@@ -78,7 +78,7 @@ public class VpaStatsMapperTests
         Assert.Equal(1000, partition.RowCount);
         Assert.Equal(800, partition.DataSize);
         Assert.Equal(1, partition.SegmentCount);
-        Assert.Equal("Read", partition.State);
+        Assert.Equal("Ready", partition.State);
         Assert.Equal("Import", partition.Mode);
     }
 }
