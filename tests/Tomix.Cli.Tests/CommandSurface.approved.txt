@@ -200,9 +200,9 @@ Run best-practice rules against a model
   opt --no-multiline  Show each rule's guidance on one line
   opt --details  Show full guidance and affected objects per rule instead of a compact list
   opt --full  Detail view listing every affected object (implies --details)
-  opt --errors  Show only error-severity rules (combinable with --warnings/--info)
-  opt --warnings  Show only warning-severity rules (combinable with --errors/--info)
-  opt --info  Show only info-severity rules (combinable with --errors/--warnings)
+  opt --errors  Show and fix only error-severity rules (combinable with --warnings/--info)
+  opt --warnings  Show and fix only warning-severity rules (combinable with --errors/--info)
+  opt --info  Show and fix only info-severity rules (combinable with --errors/--warnings)
   opt --stage  Stage the change instead of saving it (commit with 'tx stage commit')
   opt --revert  Discard this model's staged changes
   opt --no-sync  Skip workspace sync when workspace mode is active
@@ -609,4 +609,5 @@ Report VertiPaq storage statistics for a semantic model
   opt --export <file>  Export statistics to a .vpax file for offline analysis
   opt --import <file>  Analyze a previously exported .vpax file offline (no connection needed)
   opt --obfuscate  Mask names and expressions in the exported .vpax; a matching .dict dictionary keeps the mapping private
+  opt --dictionary <file>  Reuse a private .dict with --obfuscate and write the extended mapping beside the export
 

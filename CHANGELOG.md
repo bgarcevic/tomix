@@ -10,6 +10,16 @@ and the API surface that major versions protect.
 
 ## [Unreleased]
 
+### Added
+
+- `vertipaq --export model.vpax --obfuscate --dictionary previous.dict` preserves existing
+  aliases and writes the extended mapping to `model.dict` for the next export.
+
+### Fixed
+
+- `bpa run --fix` now respects `--errors`, `--warnings` and `--info` when previewing,
+  saving or staging fixes. Suggested commands preserve the same severity selection.
+
 ## [0.15.1] - 2026-11-18
 
 ### Fixed

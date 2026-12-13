@@ -19,7 +19,7 @@ public enum VertipaqAnalysisKind
     /// <summary>Statistics extraction against the live engine failed.</summary>
     ExtractionFailed,
 
-    /// <summary>The <c>.vpax</c> file is missing, unreadable, or not a valid stats package.</summary>
+    /// <summary>The statistics package or obfuscation dictionary is missing, unreadable, or invalid.</summary>
     VpaxReadFailed,
 
     /// <summary>The <c>.vpax</c> (or dictionary) target could not be written.</summary>

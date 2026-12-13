@@ -271,12 +271,12 @@ Policy commands also reuse `TOMIX_OBJECT_NOT_FOUND` (table missing), `TOMIX_REFR
 | Code | Exit | Trigger |
 |------|------|---------|
 | `TOMIX_VERTIPAQ_UNSUPPORTED_SOURCE` | 2 | The source is a local model definition (TMDL/BIM) with no live storage engine; connect to a deployed model or use `--import`. |
-| `TOMIX_VERTIPAQ_OPTIONS_CONFLICT` | 2 | Conflicting options: `--import` with `--export` or `--annotate`, `--obfuscate` without `--export`, `--save` without `--annotate`, or csv output with multiple views. |
+| `TOMIX_VERTIPAQ_OPTIONS_CONFLICT` | 2 | Conflicting options: `--import` with `--export` or `--annotate`, `--obfuscate` without `--export` or with a `.dict` export target, `--dictionary` without `--obfuscate`, `--save` without `--annotate`, or csv output with multiple views. |
 | `TOMIX_VERTIPAQ_INVALID_FIELDS` | 2 | `--fields` was combined with multiple views, or contained an unknown field token for the selected view. |
 | `TOMIX_VERTIPAQ_INVALID_TOP` | 2 | `--top` was zero or negative; it must be a positive integer. |
 | `TOMIX_VERTIPAQ_TABLE_NOT_FOUND` | 1 | The positional table filter matched no table in the statistics. |
 | `TOMIX_VERTIPAQ_FAILED` | 1 | Statistics extraction against the live engine failed. |
-| `TOMIX_VPAX_READ_FAILED` | 2 | The `vertipaq --import` or `bpa run --vpax` file is missing, unreadable, or not a valid statistics package. |
+| `TOMIX_VPAX_READ_FAILED` | 2 | The statistics package for `vertipaq --import` or `bpa run --vpax`, or the dictionary for `vertipaq --dictionary`, is missing, unreadable or invalid. |
 | `TOMIX_VPAX_WRITE_FAILED` | 2 | The `--export` target (or its obfuscation dictionary) could not be written. |
 
 ## Init Codes (`TOMIX_INIT_*`)

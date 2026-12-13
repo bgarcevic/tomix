@@ -1,5 +1,6 @@
 using Dax.Model.Extractor;
 using Dax.Vpax.Obfuscator;
+using Dax.Vpax.Obfuscator.Common;
 using Dax.Vpax.Tools;
 using Tomix.Core.Authentication;
 using Tomix.Core.Models;
@@ -63,17 +64,19 @@ public sealed class VpaxVertipaqAnalyzer : IVertipaqAnalyzer
         ModelReference model,
         string vpaxPath,
         bool obfuscate,
+        string? dictionaryPath,
         CancellationToken cancellationToken)
     {
+        var seed = dictionaryPath is null ? null : ReadDictionary(dictionaryPath);
         var daxModel = await ExtractDaxModelAsync(model, cancellationToken).ConfigureAwait(false);
         var stats = VpaStatsMapper.Map(daxModel);
 
-        var dictionaryPath = await Task.Run(() =>
+        var outputDictionary = await Task.Run(() =>
         {
             try
             {
                 return obfuscate
-                    ? WriteObfuscated(daxModel, vpaxPath)
+                    ? WriteObfuscated(daxModel, vpaxPath, seed)
                     : WritePlain(model, daxModel, vpaxPath, cancellationToken);
             }
             catch (VertipaqAnalysisException)
@@ -89,7 +92,7 @@ public sealed class VpaxVertipaqAnalyzer : IVertipaqAnalyzer
             }
         }, cancellationToken).ConfigureAwait(false);
 
-        return new VertipaqExportResult(stats, vpaxPath, dictionaryPath);
+        return new VertipaqExportResult(stats, vpaxPath, outputDictionary);
     }
 
     private string? WritePlain(
@@ -121,20 +124,51 @@ public sealed class VpaxVertipaqAnalyzer : IVertipaqAnalyzer
         return null;
     }
 
-    internal static string? WriteObfuscated(Dax.Metadata.Model daxModel, string vpaxPath)
+    private static ObfuscationDictionary ReadDictionary(string path)
+    {
+        try
+        {
+            return ObfuscationDictionary.ReadFrom(path);
+        }
+        catch (Exception ex)
+        {
+            // Parser messages can include private dictionary contents.
+            throw new VertipaqAnalysisException(VertipaqAnalysisKind.VpaxReadFailed,
+                $"Could not read obfuscation dictionary '{path}'.", ex);
+        }
+    }
+
+    internal static string WriteObfuscated(
+        Dax.Metadata.Model daxModel, string vpaxPath, ObfuscationDictionary? seed = null)
     {
         // The obfuscator rewrites the DaxModel part and strips every other part from the
         // package, so skip the view/TOM parts instead of building and discarding them.
         using var stream = new MemoryStream();
         VpaxTools.ExportVpax(stream, daxModel, viewVpa: null, database: null);
 
-        var dictionary = new VpaxObfuscator().Obfuscate(stream);
+        var dictionary = new VpaxObfuscator().Obfuscate(stream, seed);
         var dictionaryPath = Path.ChangeExtension(vpaxPath, ".dict");
-        dictionary.WriteTo(dictionaryPath, overwrite: true);
-
-        stream.Position = 0;
-        using var file = new FileStream(vpaxPath, FileMode.Create, FileAccess.Write, FileShare.Read);
-        stream.CopyTo(file);
+        // The output may also be the only copy of the seed. Finish writing both files
+        // before replacing it, then publish the mapping before the package that needs it.
+        var suffix = $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            stream.Position = 0;
+            using (var file = new FileStream(vpaxPath + suffix, FileMode.CreateNew, FileAccess.Write))
+                stream.CopyTo(file);
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var file = new FileStream(dictionaryPath + suffix, options))
+                dictionary.WriteTo(file);
+            File.Move(dictionaryPath + suffix, dictionaryPath, overwrite: true);
+            File.Move(vpaxPath + suffix, vpaxPath, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(dictionaryPath + suffix);
+            File.Delete(vpaxPath + suffix);
+        }
         return dictionaryPath;
     }
 

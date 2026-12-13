@@ -78,6 +78,11 @@ internal sealed class VertipaqCommand : ICommandModule
             Description = "Mask names and expressions in the exported .vpax; a matching .dict dictionary keeps the mapping private"
         };
 
+        var dictionaryOption = new Option<string?>("--dictionary")
+        {
+            Description = "Reuse a private .dict with --obfuscate and write the extended mapping beside the export"
+        };
+
         var command = new Command("vertipaq", "Report VertiPaq storage statistics for a semantic model")
         {
             tableArgument,
@@ -95,7 +100,8 @@ internal sealed class VertipaqCommand : ICommandModule
             forceOption,
             exportOption,
             importOption,
-            obfuscateOption
+            obfuscateOption,
+            dictionaryOption
         };
 
         command.SetAction(async (parseResult, cancellationToken) =>
@@ -197,7 +203,8 @@ internal sealed class VertipaqCommand : ICommandModule
                 Obfuscate: parseResult.GetValue(obfuscateOption),
                 Annotate: parseResult.GetValue(annotateOption),
                 Save: parseResult.GetValue(saveOption),
-                Force: parseResult.GetValue(forceOption));
+                Force: parseResult.GetValue(forceOption),
+                DictionaryPath: parseResult.GetValue(dictionaryOption));
 
             var spinnerLabel = !string.IsNullOrWhiteSpace(importPath)
                 ? "Importing statistics..."

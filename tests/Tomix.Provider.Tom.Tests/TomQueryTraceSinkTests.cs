@@ -6,7 +6,7 @@ namespace Tomix.Provider.Tom.Tests;
 /// <summary>
 /// Drives <see cref="TomQueryTraceSink"/>'s aggregation with synthetic trace events (no live
 /// server), the same testability split <see cref="RefreshTraceSink"/> uses. The live trace
-/// creation against an XMLA endpoint is covered by manual QA.
+/// creation against a Desktop endpoint is covered by <see cref="LiveQueryTraceTests"/>.
 /// </summary>
 public sealed class TomQueryTraceSinkTests
 {
@@ -69,6 +69,33 @@ public sealed class TomQueryTraceSinkTests
         Assert.Equal(25, timings.StorageEngineMs);
         Assert.Equal(1, timings.StorageEngineQueryCount);
         Assert.Equal(15, timings.FormulaEngineMs);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(5)]
+    public void RepeatedRuns_CountOnlyTheirOwnLeafScans(int runs)
+    {
+        var sink = new TomQueryTraceSink();
+        var results = new List<QueryTimings>();
+        for (var run = 1; run <= runs; run++)
+        {
+            sink.StartRun();
+            for (var scan = 0; scan < 2; scan++)
+            {
+                sink.Process(Scan(run, 1, TraceEventSubclass.BatchVertiPaqScan));
+                sink.Process(Scan(run, 1));
+            }
+            sink.Process(QueryEnd(10, 10));
+            results.Add(Assert.IsType<QueryTimings>(sink.WaitForRun(Ready)));
+        }
+
+        Assert.All(results, (timings, index) =>
+        {
+            Assert.Equal(2, timings.StorageEngineQueryCount);
+            Assert.Equal(2 * (index + 1), timings.StorageEngineMs);
+        });
     }
 
     [Fact]

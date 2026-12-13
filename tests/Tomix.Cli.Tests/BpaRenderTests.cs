@@ -163,7 +163,7 @@ public class BpaRenderTests
         "tx bpa run 'samples/My Model.pbip' --ruleset full --details")]
     // Display, fix, and persistence flags (with their values) never leak into a hint.
     [InlineData(new[] { "bpa", "run", "m.bim", "--full", "--fix", "--save-to", "out", "-y", "--errors" },
-        "tx bpa run m.bim --details")]
+        "tx bpa run m.bim --errors --details")]
     [InlineData(new[] { "bpa", "run", "m.bim", "--save-to=old.bim", "--trx=old.trx", "--fix=true" },
         "tx bpa run m.bim --details")]
     [InlineData(new[] { "bpa", "run", "m.bim", "--fix", "--stage", "--allow-delete" },

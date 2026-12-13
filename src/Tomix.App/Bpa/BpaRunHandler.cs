@@ -209,10 +209,14 @@ public sealed class BpaRunHandler
                 RuleLoadDiagnostics = loadDiagnostics.Count > 0 ? loadDiagnostics : null
             };
 
-            if (request.Fix)
-                runResult = runResult with { UnsupportedFixes = UnsupportedFixes(runResult.Violations, rules) };
+            // Keep the full evaluation for reporting and --fail-on, including after fixes.
+            IReadOnlyList<BpaViolation> candidates = request.Fix
+                ? runResult.Violations.Where(v => request.FixSeverities.Includes(v.Severity)).ToList()
+                : [];
+            if (candidates.Count > 0)
+                runResult = runResult with { UnsupportedFixes = UnsupportedFixes(candidates, rules) };
 
-            if (request.Fix && runResult.Violations.Any(v => v.CanFix))
+            if (candidates.Any(v => v.CanFix))
             {
                 if (session is not IModelMutationSession mutationSession)
                     return TomixResult<BpaRunResult>.Fail(
@@ -224,7 +228,7 @@ public sealed class BpaRunHandler
                 // in-memory model too, so it shows the values the provider would really write and
                 // what would remain, and the lifecycle then discards them.
                 var preview = !context.KeepsEdit;
-                var fixResult = fixer.ApplyFixes(mutationSession, runResult.Violations, rules, request.AllowDelete, snapshot);
+                var fixResult = fixer.ApplyFixes(mutationSession, candidates, rules, request.AllowDelete, snapshot);
 
                 runResult = runResult with
                 {

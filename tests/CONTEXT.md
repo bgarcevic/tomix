@@ -110,6 +110,23 @@ drift apart silently. Anything that creates files must clean up after itself.
 A class-scoped `Directory.CreateTempSubdirectory(...)` field deleted in `Dispose` is also fine when
 every test in the class shares one directory; reach for `TempDir` when the directory is per-test.
 
+### Live query trace regression
+
+`LiveQueryTraceTests` is opt-in. Use a dedicated Power BI Desktop model on Windows.
+The test clears its cache nine times. In DAX Studio, record the cold-cache SE query
+count for a deterministic DAX query on that model. Supply that independent count,
+the same query, the Desktop port and database from `tx connect --local --list`.
+For example, with an imported Numbers table and a measured count of 2:
+
+```powershell
+$env:TOMIX_TRACE_PORT = '51234'
+$env:TOMIX_TRACE_DATABASE = 'replace-with-database-id'
+$env:TOMIX_TRACE_DAX = 'EVALUATE ADDCOLUMNS(VALUES(Numbers[Number]), "t", [Total], "a", [Average value], "c", [# Count])'
+$env:TOMIX_TRACE_SE_COUNT = '2'
+dotnet test tests/Tomix.Provider.Tom.Tests --filter FullyQualifiedName~LiveQueryTraceTests
+Remove-Item Env:TOMIX_TRACE_PORT
+```
+
 ### Performance benchmark
 
 `Tomix.Cli.Tests/Performance/LiveSessionBenchmarkTests` times the live session on a generated

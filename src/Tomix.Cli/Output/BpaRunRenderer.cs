@@ -58,7 +58,7 @@ internal static class BpaRunRenderer
 
         // After --fix the listed findings are pre-fix, so browsing hints would mislead.
         if (visible.Count > 0 && !fixRan)
-            RenderHints(result, visible, view);
+            RenderHints(visible, view);
     }
 
     private static void RenderSummary(BpaRunResult result, int failedRules, BpaRunView.RunOptions view)
@@ -325,11 +325,11 @@ internal static class BpaRunRenderer
 
     /// <summary>Copy-pasteable next steps, on stderr so piped output stays results-only.</summary>
     private static void RenderHints(
-        BpaRunResult result, IReadOnlyList<BpaRunView.RuleGroup> visible, BpaRunView.RunOptions view)
+        IReadOnlyList<BpaRunView.RuleGroup> visible, BpaRunView.RunOptions view)
     {
         var hints = new List<(string Label, string Command)>(3);
 
-        var fixable = result.Violations.Count(v => v.CanFix);
+        var fixable = visible.Sum(g => g.FixableCount);
         if (fixable > 0)
             hints.Add(($"Fix {fixable} {(fixable == 1 ? "finding" : "findings")}:",
                 BpaRunView.HintCommand(view.CommandTokens, "--fix", "--save")));

@@ -19,4 +19,5 @@ public sealed record VertipaqRequest(
     bool Obfuscate,
     bool Annotate,
     bool Save,
-    bool Force = false);
+    bool Force = false,
+    string? DictionaryPath = null);

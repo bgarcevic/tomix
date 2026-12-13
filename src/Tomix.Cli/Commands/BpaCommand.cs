@@ -162,17 +162,17 @@ internal sealed class BpaCommand : ICommandModule
 
         var errorsOption = new Option<bool>("--errors")
         {
-            Description = "Show only error-severity rules (combinable with --warnings/--info)"
+            Description = "Show and fix only error-severity rules (combinable with --warnings/--info)"
         }.In("Display options");
 
         var warningsOption = new Option<bool>("--warnings")
         {
-            Description = "Show only warning-severity rules (combinable with --errors/--info)"
+            Description = "Show and fix only warning-severity rules (combinable with --errors/--info)"
         }.In("Display options");
 
         var infoOption = new Option<bool>("--info")
         {
-            Description = "Show only info-severity rules (combinable with --errors/--warnings)"
+            Description = "Show and fix only info-severity rules (combinable with --errors/--warnings)"
         }.In("Display options");
 
         var runCommand = new Command("run", "Run best-practice rules against a model")
@@ -216,6 +216,8 @@ internal sealed class BpaCommand : ICommandModule
 
             var ruleFiles = parseResult.GetValue(rulesOption);
             var ruleIds = parseResult.GetValue(ruleOption);
+            var severities = new BpaSeverityFilter(
+                parseResult.GetValue(errorsOption), parseResult.GetValue(warningsOption), parseResult.GetValue(infoOption));
 
             if (!SessionScope.TryResolveModel(
                     _session,
@@ -266,7 +268,8 @@ internal sealed class BpaCommand : ICommandModule
                         parseResult.GetValue(revertOption),
                         NoSync: parseResult.GetValue(noSyncOption),
                         Overwrite: parseResult.GetValue(overwriteOption),
-                        VpaxPath: parseResult.GetValue(vpaxOption)),
+                        VpaxPath: parseResult.GetValue(vpaxOption),
+                        FixSeverities: severities),
                     cancellationToken),
                 suppress: quiet || OutputFormats.IsJson(format) || OutputFormats.IsCsv(format));
 
@@ -290,9 +293,9 @@ internal sealed class BpaCommand : ICommandModule
                 NoMultiline: parseResult.GetValue(noMultilineOption),
                 Full: full,
                 Details: parseResult.GetValue(detailsOption) || full || ruleScoped,
-                Errors: parseResult.GetValue(errorsOption),
-                Warnings: parseResult.GetValue(warningsOption),
-                Info: parseResult.GetValue(infoOption),
+                Errors: severities.Errors,
+                Warnings: severities.Warnings,
+                Info: severities.Info,
                 CommandTokens: parseResult.Tokens.Select(t => t.Value).ToList(),
                 // Statistics come from a live engine: the model itself, or the remote mirror of a
                 // workspace-mode local primary. A plain file has neither, so the hint differs.

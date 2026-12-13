@@ -20,12 +20,14 @@ public interface IVertipaqAnalyzer
 
     /// <summary>
     /// Extracts statistics from a live source and writes them to a <c>.vpax</c> file.
+    /// An optional dictionary seeds obfuscation. The updated mapping accompanies the export.
     /// Returns the statistics so a single extraction serves both display and export.
     /// </summary>
     Task<VertipaqExportResult> ExportAsync(
         ModelReference model,
         string vpaxPath,
         bool obfuscate,
+        string? dictionaryPath,
         CancellationToken cancellationToken);
 }
 
