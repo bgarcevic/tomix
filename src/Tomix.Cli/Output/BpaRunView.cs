@@ -278,7 +278,7 @@ internal static class BpaRunView
 
     private static readonly HashSet<string> HintDroppedFlags = new(StringComparer.OrdinalIgnoreCase)
     {
-        "--details", "--full", "--no-multiline", "--errors", "--warnings", "--info",
+        "--details", "--full", "--no-multiline",
         "--fix", "--allow-delete", "--save", "--stage", "--revert", "--quiet", "-q",
         "--yes", "-y", "--force", "-f", "--overwrite", "--no-sync",
     };
@@ -537,14 +537,7 @@ internal static class BpaRunView
     /// everything is shown.
     /// </summary>
     internal static bool MatchesFilter(RuleSeverity severity, bool errors, bool warnings, bool info)
-    {
-        if (!errors && !warnings && !info)
-            return true;
-
-        return (errors && severity == RuleSeverity.Error)
-            || (warnings && severity == RuleSeverity.Warning)
-            || (info && severity == RuleSeverity.Info);
-    }
+        => new BpaSeverityFilter(errors, warnings, info).Includes(severity);
 
     internal static string SeverityWord(RuleSeverity severity) => severity switch
     {

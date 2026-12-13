@@ -33,6 +33,7 @@ internal static class HelpPlaceholders
         ["--database"] = "name",
         ["--deps"] = "direction",
         ["--description"] = "text",
+        ["--dictionary"] = "file",
         ["--effective-date"] = "date",
         ["--endpoint"] = "address",
         ["--error-format"] = "format",

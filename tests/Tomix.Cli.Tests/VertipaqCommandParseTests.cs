@@ -43,7 +43,7 @@ public sealed class VertipaqCommandParseTests
         var result = Parse(
             "vertipaq", "Sales", "--tables", "--columns", "--relationships", "--partitions",
             "--all", "--detail", "--fields", "name,size", "--top", "5", "--stats",
-            "--annotate", "--save", "--export", "out.vpax", "--obfuscate");
+            "--annotate", "--save", "--export", "out.vpax", "--obfuscate", "--dictionary", "seed.dict");
 
         Assert.Empty(result.Errors);
     }
@@ -150,6 +150,24 @@ public sealed class VertipaqCommandParseTests
     }
 
     [Fact]
+    public void Obfuscate_RejectsPackageAndDictionarySharingAPath()
+    {
+        var (exitCode, stderr) = Invoke("vertipaq", "--export", "model.dict", "--obfuscate", "--quiet");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("private dictionary", stderr);
+    }
+
+    [Fact]
+    public void Dictionary_WithoutObfuscate_ExitsTwo()
+    {
+        var (exitCode, stderr) = Invoke("vertipaq", "--export", "out.vpax", "--dictionary", "seed.dict", "--quiet");
+
+        Assert.Equal(2, exitCode);
+        Assert.Contains("--dictionary requires --obfuscate", stderr);
+    }
+
+    [Fact]
     public void Obfuscate_WithoutExport_ExitsTwo()
     {
         var (exitCode, stderr) = Invoke("vertipaq", "--obfuscate", "--quiet");
@@ -176,7 +194,7 @@ public sealed class VertipaqCommandParseTests
             => throw new InvalidOperationException("The analyzer must not be reached by validation tests.");
 
         public Task<VertipaqExportResult> ExportAsync(
-            ModelReference model, string vpaxPath, bool obfuscate, CancellationToken _)
+            ModelReference model, string vpaxPath, bool obfuscate, string? dictionaryPath, CancellationToken _)
             => throw new InvalidOperationException("The analyzer must not be reached by validation tests.");
     }
 }

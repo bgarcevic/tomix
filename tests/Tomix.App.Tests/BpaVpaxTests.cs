@@ -363,7 +363,7 @@ public sealed class BpaVpaxTests
         public Task<VertipaqModelStats> ImportAsync(string vpaxPath, CancellationToken _)
             => ImportError is null ? Task.FromResult(stats) : Task.FromException<VertipaqModelStats>(ImportError);
 
-        public Task<VertipaqExportResult> ExportAsync(ModelReference model, string vpaxPath, bool obfuscate, CancellationToken _)
+        public Task<VertipaqExportResult> ExportAsync(ModelReference model, string vpaxPath, bool obfuscate, string? dictionaryPath, CancellationToken _)
             => throw new NotSupportedException();
     }
 }

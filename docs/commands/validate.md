@@ -163,7 +163,7 @@ tx set . --set annotation:BestPracticeAnalyzer_ExternalRuleFiles= --save
 | `--rule <id>` | Run only specific rule(s) by ID. |
 | `--vpax <file.vpax>` | Read VertiPaq statistics from a file exported with `tx vertipaq --export`, for the rules that need them. Applied in memory only. |
 | `--path <path>` | Limit analysis to matched objects (literal names, wildcards, or paths). |
-| `--errors` / `--warnings` / `--info` | Show only rules of that severity (combinable). |
+| `--errors` / `--warnings` / `--info` | Limit displayed findings and fixes to the selected severities. Combine flags to include more than one. |
 | `--fail-on <threshold>` | Failure threshold: `error` (default) or `warning`. Rules that cannot be evaluated count as error-severity findings and block under either threshold. |
 | `--fix` | Fix violations whose rules provide a fix expression. Destructive `Delete()` fixes are skipped unless `--allow-delete` is set. |
 | `--allow-delete` | With `--fix`: also apply destructive `Delete()` fixes that remove model objects. Reference tracking cannot see report visuals or external consumers, so review staged changes before deploying. |
@@ -181,9 +181,14 @@ tx set . --set annotation:BestPracticeAnalyzer_ExternalRuleFiles= --save
 ```sh
 tx bpa run
 tx bpa run --errors
+tx bpa run --errors --fix  # preview error fixes only
 tx bpa run --fix          # preview the fixes
 tx bpa run --fix --save
 ```
+
+Severity flags scope both the preview and the changes saved or staged by `--fix`.
+The summary, JSON findings, CI reports and `--fail-on` still cover all evaluated rules.
+Use `--rule` to limit which rules run.
 
 Text output groups findings by severity. Each rule shows its object count, its name,
 and a line with its ID, its category and whether it is `fixable`. `--details` adds the
@@ -901,6 +906,7 @@ export/import for offline analysis.
 | `--export <file.vpax>` | Export statistics to a `.vpax` file. |
 | `--import <file.vpax>` | Analyze a previously exported `.vpax` offline (no connection needed). |
 | `--obfuscate` | Mask names and expressions in the export; a private `.dict` dictionary keeps the mapping. |
+| `--dictionary <file>` | With `--obfuscate`, reuse the mappings from an existing dictionary and extend them for new names. |
 | `--annotate` | Write statistics into the model as `Vertipaq_*` annotations (preview unless `--save`). |
 | `--save` | With `--annotate`, write the annotations to the model. |
 | `--force` | With `--annotate --save`, write despite newly introduced validation errors and report them. |
@@ -912,6 +918,19 @@ tx vertipaq --stats --all --top 10
 tx vertipaq --export stats.vpax
 tx vertipaq --import stats.vpax --relationships
 ```
+
+To compare obfuscated exports over time, pass the previous dictionary on each run.
+
+```sh
+tx vertipaq --export first.vpax --obfuscate
+tx vertipaq --export second.vpax --obfuscate --dictionary first.dict
+```
+
+The second export keeps the dictionary ID and existing aliases. It writes the updated
+mapping to `second.dict`. Use that file for the next export. Reusing the same export
+path replaces its sibling dictionary, so pass it explicitly to preserve the mapping.
+Without `--dictionary`, each export starts a fresh mapping. Keep all `.dict` files
+private and out of version control. They can reveal the original names and expressions.
 
 ## `diff` — compare two models
 

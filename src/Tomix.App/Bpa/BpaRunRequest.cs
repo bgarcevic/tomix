@@ -1,4 +1,5 @@
 using Tomix.Core.Models;
+using Tomix.Core.Rules;
 
 namespace Tomix.App.Bpa;
 
@@ -22,4 +23,14 @@ public sealed record BpaRunRequest(
     bool Revert = false,
     bool NoSync = false,
     bool Overwrite = false,
-    string? VpaxPath = null);
+    string? VpaxPath = null,
+    BpaSeverityFilter FixSeverities = default);
+
+public readonly record struct BpaSeverityFilter(bool Errors, bool Warnings, bool Info)
+{
+    public bool Includes(RuleSeverity severity)
+        => this == default
+            || (Errors && severity == RuleSeverity.Error)
+            || (Warnings && severity == RuleSeverity.Warning)
+            || (Info && severity == RuleSeverity.Info);
+}

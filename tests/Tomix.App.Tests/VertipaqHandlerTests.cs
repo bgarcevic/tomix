@@ -154,13 +154,14 @@ public sealed class VertipaqHandlerTests
         var handler = new VertipaqHandler([], analyzer, TestStores);
 
         var result = await handler.HandleAsync(
-            NewRequest(remote: true, export: "stats.vpax", obfuscate: true),
+            NewRequest(remote: true, export: "stats.vpax", obfuscate: true) with { DictionaryPath = "seed.dict" },
             CancellationToken.None);
 
         Assert.True(result.Success);
         Assert.Equal("stats.vpax", result.Data!.ExportedPath);
         Assert.Equal("stats.dict", result.Data.ObfuscationDictionaryPath);
         Assert.True(analyzer.ExportObfuscate);
+        Assert.Equal("seed.dict", analyzer.SeedPath);
     }
 
     [Fact]
@@ -346,6 +347,7 @@ public sealed class VertipaqHandlerTests
     {
         public ModelReference? AnalyzedModel { get; private set; }
         public string? ImportedPath { get; private set; }
+        public string? SeedPath { get; private set; }
         public bool ExportObfuscate { get; private set; }
         public string? DictionaryPath { get; init; }
         public Exception? AnalyzeError { get; init; }
@@ -365,10 +367,11 @@ public sealed class VertipaqHandlerTests
         }
 
         public Task<VertipaqExportResult> ExportAsync(
-            ModelReference model, string vpaxPath, bool obfuscate, CancellationToken _)
+            ModelReference model, string vpaxPath, bool obfuscate, string? dictionaryPath, CancellationToken _)
         {
             AnalyzedModel = model;
             ExportObfuscate = obfuscate;
+            SeedPath = dictionaryPath;
             return ExportError is null
                 ? Task.FromResult(new VertipaqExportResult(Stats, vpaxPath, obfuscate ? DictionaryPath : null))
                 : Task.FromException<VertipaqExportResult>(ExportError);

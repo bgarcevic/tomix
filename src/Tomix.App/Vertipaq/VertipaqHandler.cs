@@ -94,7 +94,7 @@ public sealed class VertipaqHandler
                 if (!string.IsNullOrWhiteSpace(request.ExportPath))
                 {
                     var export = await _analyzer.ExportAsync(
-                        liveModel, request.ExportPath, request.Obfuscate, cancellationToken);
+                        liveModel, request.ExportPath, request.Obfuscate, request.DictionaryPath, cancellationToken);
                     stats = export.Stats;
                     exportedPath = export.VpaxPath;
                     dictionaryPath = export.ObfuscationDictionaryPath;
@@ -109,6 +109,12 @@ public sealed class VertipaqHandler
                 return TomixResult<VertipaqResult>.Fail(
                     "TOMIX_AUTH_REQUIRED", ex.Message, exitCode: 1,
                     hint: "Run 'tx auth login' to authenticate, or use --auth spn for service principal.");
+            }
+            catch (VertipaqAnalysisException ex) when (ex.Kind == VertipaqAnalysisKind.VpaxReadFailed)
+            {
+                return TomixResult<VertipaqResult>.Fail(
+                    "TOMIX_VPAX_READ_FAILED", ex.Message, exitCode: 2,
+                    hint: "Pass an existing .dict from an obfuscated VPAX export.");
             }
             catch (VertipaqAnalysisException ex) when (ex.Kind == VertipaqAnalysisKind.VpaxWriteFailed)
             {
@@ -203,8 +209,12 @@ public sealed class VertipaqHandler
             return "--import and --export are mutually exclusive.";
         if (import && request.Annotate)
             return "--annotate needs a model to write to; it cannot be combined with --import.";
+        if (request.DictionaryPath is not null && !request.Obfuscate)
+            return "--dictionary requires --obfuscate and --export <file.vpax>.";
         if (request.Obfuscate && string.IsNullOrWhiteSpace(request.ExportPath))
             return "--obfuscate requires --export <file.vpax>.";
+        if (request.Obfuscate && string.Equals(Path.GetExtension(request.ExportPath), ".dict", StringComparison.OrdinalIgnoreCase))
+            return "Use a different --export path. The .dict file is reserved for the private dictionary.";
         if (request.Save && !request.Annotate)
             return "--save persists annotations; it requires --annotate.";
 
