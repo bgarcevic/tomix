@@ -10,6 +10,8 @@ and the API surface that major versions protect.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-16
+
 ### Added
 
 - `vertipaq --export model.vpax --obfuscate --dictionary previous.dict` preserves existing
@@ -1516,7 +1518,8 @@ development that are worth knowing about if you followed `main`.
   nonexistent option; `ls --type` help lists `calculatedcolumn`; the `--output-format`
   description typo "tTomix" is `tmdl` again.
 
-[Unreleased]: https://github.com/bgarcevic/tomix/compare/v0.15.1...HEAD
+[Unreleased]: https://github.com/bgarcevic/tomix/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/bgarcevic/tomix/compare/v0.15.1...v0.16.0
 [0.15.1]: https://github.com/bgarcevic/tomix/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/bgarcevic/tomix/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/bgarcevic/tomix/compare/v0.13.0...v0.14.0
