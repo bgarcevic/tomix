@@ -457,6 +457,15 @@ removes an optional field. `add` creates the file when it doesn't exist; `set` a
 existing file unless you pass `--overwrite`. Built-in rules can't be edited or removed.
 Turn one off with `bpa rules ignore`, or override it by adding a rule with the same ID.
 
+Use `Function` for user-defined DAX functions and `NamedExpression` for shared
+expressions such as Power Query parameters. Both expose their text as `Expression`.
+A `Level` rule can check the level's zero-based `Ordinal`, its parent `Hierarchy.Name`
+and its underlying `Column.Name`.
+
+A supported scope with no matching objects produces no findings. If a loaded rule
+names an unsupported scope, `bpa run` reports a rule error and still checks the
+other scopes in that rule. The error blocks the BPA deployment gate.
+
 Besides `RegEx.IsMatch(field, pattern)`, an expression can call DAX lint checks that
 read the parsed DAX instead of its text, so a match inside a string or a comment never
 counts. Both return `false` for an expression with a syntax error, which `tx validate`

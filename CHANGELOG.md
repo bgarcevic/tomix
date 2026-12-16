@@ -10,6 +10,11 @@ and the API surface that major versions protect.
 
 ## [Unreleased]
 
+### Fixed
+
+- `bpa run` now checks DAX functions, named expressions and hierarchy levels.
+  Unsupported scopes in loaded rules now produce a rule error that can block deployment.
+
 ## [0.16.0] - 2026-12-16
 
 ### Added

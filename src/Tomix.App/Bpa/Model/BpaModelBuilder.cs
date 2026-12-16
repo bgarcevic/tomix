@@ -90,7 +90,7 @@ public static class BpaModelBuilder
                         itemTables[item] = table.Name;
                         break;
                     case ModelObjectKind.Hierarchy:
-                        hierarchies.Add(BuildHierarchy(child, model));
+                        hierarchies.Add(BuildHierarchy(child, table, model));
                         break;
                 }
             }
@@ -113,6 +113,24 @@ public static class BpaModelBuilder
         var columnsByKey = new Dictionary<string, BpaColumn>(StringComparer.OrdinalIgnoreCase);
         foreach (var c in columns)
             columnsByKey[$"{c.Table.Name}|{c.Name}"] = c;
+
+        // Resolve levels only after indexing every column, regardless of snapshot child order.
+        foreach (var hierarchy in hierarchies)
+        {
+            hierarchy.Levels = hierarchy.Source.Children
+                .Where(o => o.Kind == ModelObjectKind.Level)
+                .Select(o => new BpaLevel
+                {
+                    Source = o,
+                    Model = model,
+                    Name = o.Name,
+                    Description = o.Description ?? "",
+                    Hierarchy = hierarchy,
+                    Ordinal = int.TryParse(o.Property(PropertyBagKeys.Ordinal), out var ordinal) ? ordinal : 0,
+                    Column = columnsByKey.GetValueOrDefault($"{hierarchy.Table.Name}|{o.Detail}"),
+                })
+                .ToList();
+        }
 
         var relationships = allObjects
             .Where(o => o.Kind == ModelObjectKind.Relationship)
@@ -185,6 +203,29 @@ public static class BpaModelBuilder
         model.DataSources = dataSources;
         model.Perspectives = perspectives;
         model.Hierarchies = hierarchies;
+        model.AllLevels = hierarchies.SelectMany(h => h.Levels).ToList();
+        model.Functions = snapshot.Objects
+            .Where(o => o.Kind == ModelObjectKind.Function)
+            .Select(o => new BpaFunction
+            {
+                Source = o,
+                Model = model,
+                Name = o.Name,
+                Description = o.Description ?? "",
+                IsHidden = o.Hidden,
+            })
+            .ToList();
+        model.Expressions = snapshot.Objects
+            .Where(o => o.Kind == ModelObjectKind.Expression)
+            .Select(o => new BpaNamedExpression
+            {
+                Source = o,
+                Model = model,
+                Name = o.Name,
+                Description = o.Description ?? "",
+                Kind = o.Property(PropertyBagKeys.ExpressionKind) ?? "",
+            })
+            .ToList();
 
         return model;
     }
@@ -257,9 +298,10 @@ public static class BpaModelBuilder
             Expression = obj.Expression ?? "",
         };
 
-    private static BpaHierarchy BuildHierarchy(ModelObject obj, BpaModel model)
+    private static BpaHierarchy BuildHierarchy(ModelObject obj, BpaTable table, BpaModel model)
         => new()
         {
+            Table = table,
             Source = obj,
             Model = model,
             Name = obj.Name,
