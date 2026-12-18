@@ -77,6 +77,22 @@ public sealed partial class MarkupEscapeGoldenTests
     }
 
     [Fact]
+    public void Get_BracketedTableHintOpensItsColumns()
+    {
+        using var copy = SampleModel.CopyToTemp();
+        AddBracketedTable(copy.Path);
+        var root = TestRoot.With(new GetCommand(Providers, TestServices.Create().State).Build());
+        var table = ConsoleCapture.Invoke(root.Parse(["get", TableName, copy.Path]), captureAnsiConsole: true);
+        var path = $"{TableName}/Columns";
+
+        Assert.Contains($"tx get '{path}' --model ", table.Stderr);
+        var columns = ConsoleCapture.Invoke(root.Parse(["get", path, "--model", copy.Path, "--output-format", "json"]));
+
+        Assert.Equal(0, columns.ExitCode);
+        Assert.Equal(ColumnName, Assert.Single(CommandJson.DataArray(columns.Stdout))!["name"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void Find_NoMatch_RendersBracketedPatternOnce()
     {
         using var copy = SampleModel.CopyToTemp();

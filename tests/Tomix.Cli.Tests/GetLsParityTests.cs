@@ -26,7 +26,8 @@ public sealed class GetLsParityTests
         { "Sales", "Sale*" },                         // table (ls exact literal would list children)
         { "Sales/Total Sales", "Sales/'Total Sales'" },
         { "Sales/Amount", "Sales/Amount*" },
-        { "Customers", "Customer*" }
+        { "Customers", "Customer*" },
+        { "Relationships/rel-customers", "Relationships/*Customers*" }
     };
 
     [Theory]
@@ -40,11 +41,73 @@ public sealed class GetLsParityTests
         Assert.Equal(get["path"]!.GetValue<string>(), row["path"]!.GetValue<string>());
         Assert.Equal(get["type"]!.GetValue<string>(), row["type"]!.GetValue<string>());
 
+        if (row["type"]!.GetValue<string>() == "Relationship")
+            Assert.True(row["isActive"]!.GetValue<bool>());
+
         row.Remove("path");
         row.Remove("type");
         Assert.True(
             JsonNode.DeepEquals(get["properties"], row),
             $"ls row and get properties differ for '{getPath}':\nget: {get["properties"]}\nls:  {row}");
+    }
+
+    [Fact]
+    public void TableExpression_MatchesPartitionInScalarAndListOutput()
+    {
+        var partition = Invoke("get", "Sales/Sales", SampleTmdl, "--type", "partition", "--query", "expression");
+        var scalar = InvokeRaw(["get", "Sales", SampleTmdl, "--query", "expression"]);
+        Assert.Equal(0, scalar.ExitCode);
+        Assert.Equal(partition, scalar.Stdout);
+        var json = Invoke("get", "Sales", SampleTmdl, "--query", "expression", "--output-format", "json");
+        Assert.Equal(partition.TrimEnd(), CommandJson.Data(json).GetValue<string>());
+        Assert.Empty(scalar.Stderr);
+        var row = Assert.Single(CommandJson.DataArray(Invoke("ls", "Sale*", SampleTmdl, "--output-format", "json")));
+        Assert.Equal(partition.TrimEnd(), row!["expression"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(null, "tx")]
+    [InlineData("./tx", "./tx")]
+    public void AmbiguousTable_SuggestsARealPartitionWithTheSameModel(string? wrapper, string executable)
+    {
+        var model = SampleModel.Locate("qa-fixture");
+        string[] args = ["get", "Metrics", "--query", "expression", "--model", model];
+        var previous = Environment.GetEnvironmentVariable("TOMIX_DEV_WRAPPER");
+        try
+        {
+            Environment.SetEnvironmentVariable("TOMIX_DEV_WRAPPER", wrapper);
+            var error = InvokeRaw(args);
+            Assert.Equal(1, error.ExitCode);
+            Assert.Empty(error.Stdout);
+            var lines = error.Stderr.TrimEnd().ReplaceLineEndings("\n").Split('\n');
+            Assert.Equal(3, lines.Length);
+            Assert.Contains("Metrics/Metrics-H1, Metrics/Metrics-H2", lines[0]);
+            Assert.EndsWith("Choose one partition to read its expression.", lines[1]);
+            Assert.StartsWith($"    {executable} get Metrics/Metrics-H1 --type partition --query expression --model ", lines[2]);
+            Assert.Contains(model, lines[2]);
+
+            var json = InvokeRaw([.. args, "--error-format", "json"]);
+            var hint = JsonNode.Parse(json.Stderr)!["hint"]!.GetValue<string>();
+            Assert.StartsWith("tx get Metrics/Metrics-H1 --type partition --query expression --model ", hint);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TOMIX_DEV_WRAPPER", previous);
+        }
+        Assert.NotEmpty(Invoke("get", "Metrics/Metrics-H1", "--type", "partition", "--query", "expression", "--model", model));
+    }
+
+    [Fact]
+    public void TableHints_AreCountedAndOnlyOnStderrInTextMode()
+    {
+        var text = InvokeRaw(["get", "Sales", SampleTmdl]);
+        Assert.Contains("4 columns", text.Stderr);
+        Assert.Contains("tx get Sales/Columns --model ", text.Stderr);
+        Assert.Contains("4 measures", text.Stderr);
+        Assert.Contains("tx get Sales/Measures", text.Stderr);
+        Assert.DoesNotContain("tx get", text.Stdout);
+        Assert.Empty(InvokeRaw(["get", "Sales", SampleTmdl, "--quiet"]).Stderr);
+        Assert.Empty(InvokeRaw(["get", "Sales", SampleTmdl, "--output-format", "json"]).Stderr);
     }
 
     [Fact]

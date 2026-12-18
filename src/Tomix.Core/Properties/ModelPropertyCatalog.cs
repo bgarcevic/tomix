@@ -47,7 +47,9 @@ public static class ModelPropertyCatalog
         new("directLakeIndexingBehavior", "DirectLakeIndexingBehavior", o => Bag(o, PropertyBagKeys.DirectLakeIndexingBehavior), Writable: true, Diffable: true),
         new("sourceLineageTag", "SourceLineageTag", o => Bag(o, PropertyBagKeys.SourceLineageTag), Writable: true, Diffable: true),
         // Calculation-group precedence; set rejects it and the hint hides it on plain tables.
-        new("precedence", "Precedence", o => IntBag(o, PropertyBagKeys.Precedence), Writable: true, Diffable: true)
+        new("precedence", "Precedence", o => IntBag(o, PropertyBagKeys.Precedence), Writable: true, Diffable: true),
+        // A read-only shortcut. Search and diff already visit the source site.
+        new("expression", "Expression", o => TableExpression.Resolve(o).Text)
     ];
 
     private static readonly IReadOnlyList<PropertyDescriptor> RefreshPolicy =
@@ -171,16 +173,14 @@ public static class ModelPropertyCatalog
         // Writable 'name' sets the underlying TOM relationship name; the display name here
         // stays endpoint-derived.
         new("name", "Name", o => o.Name, Writable: true),
-        // Endpoints, cardinality, and active state are also encoded in the relationship's Detail
-        // string, which diff already compares in its fixed identity set — only properties absent
-        // from Detail are diffable here, so an edit is never reported twice. The endpoints
-        // themselves are read-only: re-pointing a relationship is not a supported edit.
+        // Detail carries endpoints and cardinality. Diff reports active state separately
+        // as a boolean. Re-pointing a relationship is not a supported edit.
         new("fromColumn", "FromColumn", o => Bag(o, PropertyBagKeys.FromColumn)),
         new("toColumn", "ToColumn", o => Bag(o, PropertyBagKeys.ToColumn)),
         new("fromCardinality", "FromCardinality", o => Bag(o, PropertyBagKeys.FromCardinality), Writable: true),
         new("toCardinality", "ToCardinality", o => Bag(o, PropertyBagKeys.ToCardinality), Writable: true),
         new("crossFilteringBehavior", "CrossFilteringBehavior", o => Bag(o, PropertyBagKeys.CrossFilteringBehavior), Writable: true, Diffable: true, Default: "OneDirection"),
-        new("isActive", "IsActive", o => Bag(o, PropertyBagKeys.IsActive) == "true", Writable: true, Default: true),
+        new("isActive", "IsActive", o => Bag(o, PropertyBagKeys.IsActive) == "true", Writable: true, Diffable: true, Default: true),
         // RelyOnReferentialIntegrity is documented "Unused; reserved for future use" in TOM but
         // is a real settable bool, so it stays in the writable surface.
         new("securityFilteringBehavior", "SecurityFilteringBehavior", o => Bag(o, PropertyBagKeys.SecurityFilteringBehavior), Writable: true, Diffable: true, Default: "OneDirection"),
@@ -298,8 +298,8 @@ public static class ModelPropertyCatalog
     ];
 
     // The model root ("." path) is not a snapshot object: this list is the property
-    // contract behind set hints and 'get .' read-back. compatibilityLevel stays out of
-    // diff (it has no per-kind bag identity); the semantic scalars diff normally.
+    // contract behind set hints and 'get .' read-back. Diff reads compatibility directly
+    // from the snapshot, where it is already typed.
     private static readonly IReadOnlyList<PropertyDescriptor> Model =
     [
         Name(writable: false),

@@ -1,5 +1,6 @@
 using Spectre.Console;
 using Tomix.App.Bpa;
+using Tomix.App.Diagnostics;
 using Tomix.App.Mutations;
 using Tomix.Core.Bpa;
 using Tomix.Core.Rules;
@@ -89,7 +90,7 @@ internal static class BpaRulesRenderer
         if (request?.NoDefaults == true)
             args.Add("--no-defaults");
 
-        return "tx " + string.Join(" ", args.Select(BpaRunView.QuoteToken));
+        return "tx " + string.Join(" ", args.Select(CommandHint.QuoteToken));
     }
 
     /// <summary>

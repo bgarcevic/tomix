@@ -5,6 +5,7 @@ using Tomix.App.Dax;
 using Tomix.App.Get;
 using Tomix.App.M;
 using Tomix.Core.Models;
+using Tomix.Core.Paths;
 using Tomix.Core.Properties;
 
 namespace Tomix.Cli.Output;
@@ -307,7 +308,7 @@ internal sealed partial class LsRenderer
     {
         var showDescription = objects.Any(o => !string.IsNullOrEmpty(o.Description));
 
-        var table = NewTable("Name", "Column");
+        var table = NewTable("Ordinal", "Name", "Column");
         if (showDescription)
             table.AddColumn(new TableColumn("Description") { Alignment = Justify.Left });
 
@@ -315,8 +316,9 @@ internal sealed partial class LsRenderer
         {
             var rows = new List<string>
             {
+                Styling.MarkupEscape(obj.Projected.GetValueOrDefault("ordinal")?.ToString() ?? ""),
                 Styling.MarkupEscape(obj.Name),
-                Styling.MarkupEscape(obj.Detail ?? "")
+                Styling.MarkupEscape(QualifiedColumn(obj))
             };
             if (showDescription)
                 rows.Add(Styling.MarkupEscape(obj.Description ?? ""));
@@ -324,6 +326,14 @@ internal sealed partial class LsRenderer
         }
 
         AnsiConsole.Write(table);
+    }
+
+    private static string QualifiedColumn(GetListObject level)
+    {
+        if (string.IsNullOrEmpty(level.Detail) || ObjectPath.Parse(level.Path) is not [var table, ..])
+            return level.Detail ?? "";
+
+        return $"'{table.Text.Replace("'", "''", StringComparison.Ordinal)}'[{level.Detail.Replace("]", "]]", StringComparison.Ordinal)}]";
     }
 
     private static void RenderGeneric(

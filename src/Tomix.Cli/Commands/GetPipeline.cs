@@ -25,7 +25,8 @@ internal sealed record GetInvocation(
     int MaxDepth = 10,
     bool HiddenOnly = false,
     bool PathsOnly = false,
-    bool NoMultiline = false);
+    bool NoMultiline = false,
+    string? ExplicitModel = null);
 
 /// <summary>
 /// Resolves the model a read runs against. It may also rewrite the path: <c>ls</c> accepts its
@@ -119,7 +120,7 @@ internal static class GetPipeline
                     default:
                         GetRenderer.Render(data.Object!, formatValue, invocation.All);
                         if (!quiet && OutputFormats.IsTextLike(formatValue))
-                            GetRenderer.RenderHint(data.Object!, invocation.All);
+                            GetRenderer.RenderHint(data.Object!, invocation.All, reference.IsLocalPath ? invocation.ExplicitModel : null);
                         break;
                 }
             },

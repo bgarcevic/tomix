@@ -3,5 +3,6 @@
   columns     1
   measures    1
   partitions  1
+  expression  let Source = #table({"Amount"}, {}) in Source
 
   Not set: description, isHidden, dataCategory, lineageTag, isPrivate, excludeFromModelRefresh, excludeFromAutomaticAggregations, alternateSourcePrecedence, showAsVariationsOnly, systemManaged, directLakeIndexingBehavior, sourceLineageTag, precedence

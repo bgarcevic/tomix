@@ -75,6 +75,7 @@ public static class PropertyBagKeys
     public const string HideMembers = "HideMembers";
     public const string ExpressionKind = "ExpressionKind";
     public const string RemoteParameterName = "RemoteParameterName";
+    public const string DatabaseName = "DatabaseName";
     public const string CompatibilityLevel = "CompatibilityLevel";
     public const string Culture = "Culture";
     public const string Collation = "Collation";
