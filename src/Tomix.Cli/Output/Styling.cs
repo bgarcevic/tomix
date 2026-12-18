@@ -37,6 +37,21 @@ internal static class Palette
 
 internal static class Styling
 {
+    /// <summary>Let the terminal soft-wrap copyable code and commands without inserting newlines.</summary>
+    public static void WriteUnwrappedMarkupLine(IAnsiConsole console, string markup)
+    {
+        var width = console.Profile.Width;
+        console.Profile.Width = int.MaxValue;
+        try
+        {
+            console.MarkupLine(markup);
+        }
+        finally
+        {
+            console.Profile.Width = width;
+        }
+    }
+
     public static string Title(string text) => Bold(text);
 
     public static string Bold(string text) => $"[bold]{MarkupEscape(text)}[/]";

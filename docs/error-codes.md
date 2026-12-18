@@ -78,7 +78,7 @@ Emitted by `get`, `deps`, and `format --path` when a model object path fails to 
 | Code | Exit | Trigger |
 |------|------|---------|
 | `TOMIX_OBJECT_NOT_FOUND` | 1 | The object path matched zero objects. Includes a hint. |
-| `TOMIX_OBJECT_AMBIGUOUS` | 1 | The object path matched more than one object. |
+| `TOMIX_OBJECT_AMBIGUOUS` | 1 | The path matched several objects, or a table expression query found several partitions without a refresh policy source. Choose a listed path and use `--type partition` for a partition expression. |
 | `TOMIX_PROPERTY_NOT_FOUND` | 1 | `get --query` named a property the object does not have, or no object in a `get --where` scope has the filtered property. The hint suggests the closest property, or lists the valid ones when nothing is close. An `annotation:` or `translation:` token that is simply unset is not an error; it reads back empty. |
 
 ## BPA Codes (`TOMIX_BPA_*`)
@@ -433,6 +433,7 @@ The following `TOMIX_*` tokens are **environment variables**, not diagnostic cod
 | `TOMIX_AUTH_TENANT` | Azure AD tenant id for service principal auth. |
 | `TOMIX_SESSION` | Session id for persisting the active model connection. Unset, the session is scoped to the git repository/worktree root or the current folder. |
 | `TOMIX_CONFIG_DIR` | Custom path to the configuration directory. |
+| `TOMIX_DEV_WRAPPER` | The repository wrapper sets this for the current run. When invoked as `./tx`, text hints for `get` use `./tx` so examples run the same checkout. |
 | `TOMIX_PROJECT_CONFIG` | Path to a `tomix.json`-format file applied below the project's own `tomix.json` files. |
 | `TOMIX_NO_UPDATE_CHECK` | Set (any value) to disable the throttled update check and notice. |
 

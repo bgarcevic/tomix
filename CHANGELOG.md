@@ -10,6 +10,17 @@ and the API surface that major versions protect.
 
 ## [Unreleased]
 
+### Added
+
+- `get Sales --query expression` reads the refresh policy source or the single partition's
+  expression. Tables gain a read-only `expression` field in JSON and CSV. An ambiguous query
+  lists the partition paths and suggests a command for the first one. Terminal
+  queries highlight M and DAX while redirected output stays plain.
+- `get` suggests commands to inspect table children, roles and KPIs. Hierarchy level lists
+  show ordinals and qualified column names.
+- `diff` reports database name and compatibility level changes. Relationship activation
+  changes now appear once as a boolean `IsActive` change.
+
 ### Fixed
 
 - `bpa run` now checks DAX functions, named expressions and hierarchy levels.

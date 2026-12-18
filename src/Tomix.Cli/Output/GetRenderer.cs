@@ -1,6 +1,7 @@
 using System.Globalization;
 using Spectre.Console;
 using Tomix.App.Dax;
+using Tomix.App.Diagnostics;
 using Tomix.App.Get;
 using Tomix.App.M;
 using Tomix.Core.Models;
@@ -14,7 +15,7 @@ internal static class GetRenderer
     {
         if (IsScalarQuery(result))
         {
-            RenderScalar(result.Properties.Values.First());
+            RenderScalar(result, format);
             return;
         }
 
@@ -46,6 +47,9 @@ internal static class GetRenderer
         => result.Properties.Count == 1;
 
     private const string Indent = "  ";
+
+    // Only the local wrapper opts in. Never infer an executable from files in the current directory.
+    internal static string Executable => Environment.GetEnvironmentVariable("TOMIX_DEV_WRAPPER") == "./tx" ? "./tx" : "tx";
 
     private static void RenderProperties(GetObjectResult result, bool all)
     {
@@ -89,17 +93,63 @@ internal static class GetRenderer
     }
 
     /// <summary>
-    /// The stderr footer after the text view: how to set one of the folded properties and how
-    /// to list them all. Commentary, so it never reaches a redirected stdout.
+    /// Follow-up commands for related objects and folded properties go to stderr.
     /// </summary>
-    public static void RenderHint(GetObjectResult result, bool all)
+    public static void RenderHint(GetObjectResult result, bool all, string? explicitModel = null)
     {
-        if (all || IsScalarQuery(result) || GetView.Build(result, all).Unset.Count == 0)
+        if (all || IsScalarQuery(result))
             return;
 
-        var path = result.Object.Kind == ModelObjectKind.Model ? "." : result.Path;
-        var quoted = path.Contains(' ', StringComparison.Ordinal) ? $"\"{path}\"" : path;
-        StdErr.MarkupLine(Styling.Guidance($"  → Set one with 'tx set {quoted} --set <property>=<value>'; --all lists every property."));
+        var lines = HintLines(result, explicitModel);
+        if (lines.Count > 0)
+            Styling.WriteUnwrappedMarkupLine(StdErr.Console(), "\n" + string.Join('\n', lines));
+    }
+
+    internal static IReadOnlyList<string> HintLines(GetObjectResult result, string? explicitModel = null)
+    {
+        var lines = new List<string>();
+        var obj = result.Object;
+        var path = obj.Kind == ModelObjectKind.Model ? "." : result.Path;
+        var executable = Executable;
+        var model = string.IsNullOrEmpty(explicitModel) ? "" : $" --model {CommandHint.QuoteToken(explicitModel)}";
+
+        void Hint(string label, string command, string note = "")
+            => lines.Add(Styling.Guidance($"  {label}{Styling.Glyphs.Arrow}") + Styling.Bold(command + model) + note);
+
+        void Link(string label, string target, string options = "")
+            => Hint(label, $"{executable} get {CommandHint.QuoteToken(target)}{options}");
+
+        void Children(int count, string noun, string suffix, string options = "")
+        {
+            if (count > 0)
+                Link($"{count} {noun}{(count == 1 ? "" : "s")}", path + suffix, options);
+        }
+
+        switch (obj.Kind)
+        {
+            case ModelObjectKind.Table:
+                Children((int)result.Properties["columns"]!, "column", "/Columns");
+                Children((int)result.Properties["measures"]!, "measure", "/Measures");
+                if (result.Properties["partitions"] is int partitions && partitions > 1)
+                    Children(partitions, "partition", "/Partitions");
+                break;
+            case ModelObjectKind.Role:
+                Children(obj.Children.Count(c => c.Kind == ModelObjectKind.TablePermission), "table permission", "/*", " --type tablepermission");
+                Children((int)result.Properties["members"]!, "member", "/Members");
+                break;
+            case ModelObjectKind.Measure when obj.Children.Any(c => c.Kind == ModelObjectKind.Kpi):
+                Link("KPI", path + "/KPI");
+                break;
+            case ModelObjectKind.Kpi when path.EndsWith("/KPI", StringComparison.OrdinalIgnoreCase):
+                Link("Measure", path[..^4], " --type measure");
+                break;
+        }
+
+        if (GetView.Build(result, all: false).Unset.Count > 0)
+            Hint("Set a property", $"{executable} set {CommandHint.QuoteToken(path)} --set <property>=<value>",
+                Styling.Guidance($"  ({executable} get --all lists every property)"));
+
+        return lines;
     }
 
     private static void RenderSection(string? heading, IReadOnlyList<GetViewRow> rows, GetObjectResult result)
@@ -156,14 +206,21 @@ internal static class GetRenderer
 
         return row.Value switch
         {
-            string text when DaxExpressions.IsDaxValue(result.Object, text)
-                => Styling.ExpressionMarkup(ExpressionLanguage.Dax, Normalize(text), result.MeasureNames),
-            string m when MExpressions.IsMValue(result.Object, m)
-                => Styling.ExpressionMarkup(ExpressionLanguage.M, Normalize(m)),
+            string text => Styling.ExpressionMarkup(Language(result.Object, row.Key, text), Normalize(text), result.MeasureNames),
             IReadOnlyList<RefreshPolicyIssue> issues
                 => string.Join('\n', issues.Select(i => Styling.MarkupEscape($"{i.Severity} [{i.Code}]: {i.Message}"))),
             _ => Styling.MarkupEscape(Normalize(ScalarText(row.Value)))
         };
+    }
+
+    private static ExpressionLanguage Language(ModelObject source, string key, string text)
+    {
+        if (source.Kind == ModelObjectKind.Table && key == "expression")
+            source = TableExpression.Resolve(source).Partition ?? source;
+
+        if (DaxExpressions.IsDaxValue(source, text))
+            return ExpressionLanguage.Dax;
+        return MExpressions.IsMValue(source, text) ? ExpressionLanguage.M : ExpressionLanguage.Plain;
     }
 
     private static string Normalize(string text)
@@ -193,8 +250,20 @@ internal static class GetRenderer
         return Styling.Muted(string.Join('\n', lines));
     }
 
-    private static void RenderScalar(object? value)
+    private static void RenderScalar(GetObjectResult result, string format)
     {
+        var (key, value) = result.Properties.First();
+        // Keep the original scalar writer for pipes, files and non-expression properties.
+        if (OutputFormats.IsTextLike(format) && AnsiConsole.Profile.Out.IsTerminal
+            && AnsiConsole.Profile.Capabilities.ColorSystem != ColorSystem.NoColors
+            && key.EndsWith("expression", StringComparison.OrdinalIgnoreCase) && !key.Contains(':')
+            && value is string text)
+        {
+            var markup = Styling.ExpressionMarkup(Language(result.Object, key, text), text, result.MeasureNames);
+            Styling.WriteUnwrappedMarkupLine(AnsiConsole.Console, markup);
+            return;
+        }
+
         Console.WriteLine(value is IReadOnlyList<RefreshPolicyIssue> issues
             ? string.Join(Environment.NewLine, issues.Select(i => $"{i.Severity} [{i.Code}]: {i.Message}"))
             : ScalarText(value));

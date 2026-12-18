@@ -133,6 +133,25 @@ Sales/Profit  Measure
 Pass `--all` to list every property: the header counts how many are set, defaults are dimmed (`—` for empty), and properties `tx set` cannot change are tagged `read-only`. `--output-format json`
 and `csv` are unchanged by this: they always carry the full per-kind property set.
 
+In text mode, `get` suggests commands for inspecting a table's columns and
+measures, a role's table permissions and members, or a measure's KPI. These
+hints appear in a separate block on stderr with the commands in bold. Use
+`--quiet` to suppress them.
+
+In a terminal, `--query expression` highlights M and DAX. Pipe the output,
+redirect it to a file, or set `NO_COLOR=1` for plain text.
+
+For a table, `--query expression` reads the refresh policy's source expression
+first. Otherwise it reads the only partition's expression, including DAX for
+a calculated table. With no source expression it returns an empty string.
+If several partitions exist without a policy source, the query exits with
+`TOMIX_OBJECT_AMBIGUOUS`. The error lists all partition paths and gives a
+command for the first one. Substitute another path to inspect that partition.
+
+The read-only `expression` property stays empty on ambiguous tables in normal
+`get` and `ls` output. A hierarchy's `Levels` list shows each zero-based ordinal
+and its qualified column, for example `'Date'[Fiscal Year]`.
+
 Each object kind has its own property set: measures include `expression`,
 `formatString`, `detailRowsExpression`, and the KPI expressions; relationships
 include their endpoint columns, cardinality, `crossFilteringBehavior`, and
@@ -148,6 +167,9 @@ output, followed by translations as `translation:<culture>/<property>`
 
 ```sh
 tx get "Sales/Total Sales"
+tx get Sales --query expression
+tx get Sales/Partitions
+tx get Sales/Sales --type partition --query expression
 tx get "Sales/Total Sales" --all
 tx get "Sales/Total Sales" --query expression
 tx get "Sales/Total Sales" --query annotation:PBI_FormatHint

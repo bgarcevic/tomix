@@ -1,3 +1,3 @@
 #!/bin/sh
 # Dev wrapper: run tx from source without packing/installing. `./tx <args>`.
-exec dotnet run --project "$(dirname "$0")/src/Tomix.Cli" -v quiet -- "$@"
+exec dotnet run --project "$(dirname "$0")/src/Tomix.Cli" -v quiet --environment "TOMIX_DEV_WRAPPER=$0" -- "$@"

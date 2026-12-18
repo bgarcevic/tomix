@@ -951,6 +951,11 @@ Compares two models (TMDL folders or `.bim` files) and shows structural
 differences. Exit codes are CI-friendly: `0` = identical, `1` = differences
 found, `2` = error.
 
+Model changes appear first. The root (`Model/.`) reports `DatabaseName` and
+`CompatibilityLevel`. Renaming the folder of an unnamed database leaves the
+diff empty. A relationship activation change appears once as `IsActive` with
+boolean values. A simultaneous cardinality change still appears in `Detail`.
+
 When one side is a live database, engine-computed state is ignored so that comparing
 source files against a processed model reports only authored changes. An inferred measure
 data type present on only one side, calculated-table columns present on only one side,

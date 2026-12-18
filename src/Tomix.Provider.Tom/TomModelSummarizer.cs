@@ -102,6 +102,8 @@ public static class TomModelSummarizer
         var modelProps = new Dictionary<string, string>
         {
             [PropDefaultPowerBIDataSourceVersion] = model.DefaultPowerBIDataSourceVersion.ToString(),
+            // The snapshot display name can come from the file or folder when the database is unnamed.
+            [PropertyBagKeys.DatabaseName] = database.Name ?? "",
             [PropertyBagKeys.CompatibilityLevel] = database.CompatibilityLevel.ToString(),
             [PropertyBagKeys.Culture] = model.Culture ?? "",
             [PropertyBagKeys.Collation] = model.Collation ?? "",

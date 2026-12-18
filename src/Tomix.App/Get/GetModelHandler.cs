@@ -1,5 +1,6 @@
 using Tomix.App.Dax;
 using Tomix.App.Deps;
+using Tomix.App.Diagnostics;
 using Tomix.App.Get;
 using Tomix.App.ModelObjects;
 using Tomix.App.Models;
@@ -53,8 +54,9 @@ public sealed class GetModelHandler
             return true;
 
         var trimmed = path.Trim();
-        // The model root and DAX forms ('Sales'[Amount], [Total Sales]) always name one object.
-        if (trimmed.Trim('/') == "." || trimmed.Contains('['))
+        // A DAX reference ends at the closing bracket. A bracket in an earlier
+        // segment, as in [Sales]/Columns, must not hide a collection or wildcard.
+        if (trimmed.Trim('/') == "." || (trimmed.EndsWith(']') && trimmed.Contains('[')))
             return false;
 
         var segments = ObjectPath.Parse(trimmed);
@@ -143,10 +145,10 @@ public sealed class GetModelHandler
         // snapshot's model-level properties so get can read back what set accepts
         // on the root (culture, compatibility level, and friends).
         if (request.Path!.Trim().Trim('/') == ".")
-            return WithScript(session, Project(ModelRoot(snapshot), request.Query, measureNames), script);
+            return WithScript(session, Project(ModelRoot(snapshot), request, measureNames), script);
 
         return Single(snapshot, request.Path, request.Type,
-            obj => WithScript(session, Project(obj, request.Query, measureNames), script));
+            obj => WithScript(session, Project(obj, request, measureNames), script));
     }
 
     /// <summary>
@@ -275,13 +277,27 @@ public sealed class GetModelHandler
             Children: [],
             Properties: snapshot.Properties);
 
-    private static TomixResult<GetModelResult> Project(ModelObject obj, string? query, IReadOnlySet<string> measureNames)
+    private static TomixResult<GetModelResult> Project(ModelObject obj, GetModelRequest request, IReadOnlySet<string> measureNames)
     {
+        var query = request.Query;
         var properties = ModelPropertyCatalog.Project(obj);
         var kind = ModelObjectProjection.KindLabel(obj.Kind);
 
         if (!string.IsNullOrWhiteSpace(query))
         {
+            if (obj.Kind == ModelObjectKind.Table && query.Equals("expression", StringComparison.OrdinalIgnoreCase)
+                && TableExpression.Resolve(obj).IsAmbiguous)
+            {
+                var paths = obj.Children.Where(c => c.Kind == ModelObjectKind.Partition).Select(c => c.Path).ToArray();
+                // Remote references can contain credentials. Only repeat local paths in commands.
+                var model = request.Model.IsLocalPath ? $" --model {CommandHint.QuoteToken(request.Model.Value)}" : "";
+                return TomixResult<GetModelResult>.Fail(
+                    code: "TOMIX_OBJECT_AMBIGUOUS",
+                    message: $"Table '{obj.Path}' has multiple partitions: {string.Join(", ", paths)}.",
+                    exitCode: 1,
+                    hint: $"tx get {CommandHint.QuoteToken(paths[0])} --type partition --query expression{model}");
+            }
+
             var match = properties.FirstOrDefault(p =>
                 string.Equals(p.Key, query, StringComparison.OrdinalIgnoreCase));
             if (match.Key is not null)
