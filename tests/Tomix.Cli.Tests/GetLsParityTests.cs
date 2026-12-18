@@ -79,7 +79,7 @@ public sealed class GetLsParityTests
             var error = InvokeRaw(args);
             Assert.Equal(1, error.ExitCode);
             Assert.Empty(error.Stdout);
-            var lines = error.Stderr.TrimEnd().ReplaceLineEndings("\n").Split('\n');
+            var lines = ConsoleCapture.StripAnsi(error.Stderr).TrimEnd().ReplaceLineEndings("\n").Split('\n');
             Assert.Equal(3, lines.Length);
             Assert.Contains("Metrics/Metrics-H1, Metrics/Metrics-H2", lines[0]);
             Assert.EndsWith("Choose one partition to read its expression.", lines[1]);

@@ -2,6 +2,7 @@ using Tomix.App.Get;
 using Tomix.Cli.Output;
 using Tomix.Core.Models;
 using Tomix.Core.Properties;
+using static Tomix.Cli.Tests.ConsoleCapture;
 
 namespace Tomix.Cli.Tests;
 
@@ -150,12 +151,13 @@ public sealed class GetRendererTests
 
         var captured = ConsoleCapture.Run(() => GetRenderer.RenderHint(result, all: false));
 
-        Assert.StartsWith(Environment.NewLine + "  ", captured.Stderr);
-        Assert.Contains(first, captured.Stderr);
+        var visible = StripAnsi(captured.Stderr);
+        Assert.StartsWith(Environment.NewLine + "  ", visible);
+        Assert.Contains(first, visible);
         var lines = GetRenderer.HintLines(result);
         Assert.EndsWith(Styling.Bold(first), lines[0]);
         if (second is not null)
-            Assert.Contains(second, captured.Stderr);
+            Assert.Contains(second, visible);
     }
 
     private static string Render(
@@ -265,9 +267,6 @@ public sealed class GetRendererTests
 
     private static (string Key, object? Value)[] Catalog(ModelObject obj)
         => ModelPropertyCatalog.Project(obj).Select(p => (p.Key, p.Value)).ToArray();
-
-    private static string StripAnsi(string text)
-        => System.Text.RegularExpressions.Regex.Replace(text, "\x1b\\[[0-9;]*m", "");
 
     /// <summary>
     /// A fragment is the provider serializer's text (GetObjectResult.Script), printed as is: no

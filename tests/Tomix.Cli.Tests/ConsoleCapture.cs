@@ -25,6 +25,10 @@ internal static class ConsoleCapture
         public void SetEncoding(System.Text.Encoding encoding) { }
     }
 
+    /// <summary>Remove ANSI styles for visible-text assertions while preserving spaces and line breaks.</summary>
+    internal static string StripAnsi(string text)
+        => System.Text.RegularExpressions.Regex.Replace(text, "\x1b\\[[0-9;]*m", "");
+
     /// <param name="ExitCode">What <paramref name="run"/> returned, or 0 for the void overload.</param>
     internal readonly record struct Captured(int ExitCode, string Stdout, string Stderr);
 
