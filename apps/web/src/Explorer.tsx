@@ -108,6 +108,7 @@ export function Explorer({
     const [menu, setMenu] = useState<MenuAnchor | null>(null);
     const closeMenu = useCallback(() => setMenu(null), []);
     const input = useRef<HTMLInputElement>(null);
+    const lastSelected = useRef<string | undefined>(undefined);
     const tables = useMemo(
         () => objects.filter((n) => n.type === 'Table').sort((a, b) => a.name.localeCompare(b.name)),
         [objects],
@@ -139,6 +140,8 @@ export function Explorer({
         return { children, model };
     }, [tables, objects]);
     useEffect(() => {
+        const prior = lastSelected.current;
+        lastSelected.current = selected?.id;
         if (!selected || selected.type === 'Model') return;
         const category = modelGroup[selected.type];
         const table = tablePath(selected.path);
@@ -156,7 +159,8 @@ export function Explorer({
         setOpen((old) => new Set([...old, ...ancestors]));
         // Navigation from a dependency, a check or history should reveal the target
         // even if the previous selection was made from a different filtered list.
-        if (filtering && !matches.slice(0, limit).some(item => item.id === selected.id)) resetFilters();
+        if (prior && prior !== selected.id && document.activeElement !== input.current &&
+            filtering && !matches.slice(0, limit).some(item => item.id === selected.id)) resetFilters();
         const frame = requestAnimationFrame(() => {
             tree.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
         });

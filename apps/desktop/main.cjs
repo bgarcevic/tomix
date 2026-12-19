@@ -5,6 +5,7 @@ const { pathToFileURL } = require("node:url");
 const { mkdirSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
 const { lstat, readFile, rename, unlink, writeFile } = require("node:fs/promises");
 const { cliData, launchSession } = require("./model-session.cjs");
+const { recentModels } = require("./recent-models.cjs");
 const { localEntry, startupModel } = require("./model-path.cjs");
 const { chooseLocalPath } = require("./local-picker.cjs");
 
@@ -21,6 +22,7 @@ const browseRequests = new WeakMap();
 // period. Terminating it here could discard a draft or disconnect another client.
 const starting = new Set();
 let quitting = false;
+let recents;
 
 function windowBackground() {
   // Match the page surface while the welcome screen or model editor is loading.
@@ -209,6 +211,10 @@ async function openModel(win, model) {
     await win.loadURL(endpoint);
     signal.throwIfAborted();
     if (!win.isVisible() && !win.isMinimized()) win.show();
+    if (typeof model === "string") {
+      try { recents.remember(model); }
+      catch { console.warn("Could not remember the local model."); }
+    }
   } catch (error) {
     stopOpening();
     if (!quitting && !signal.aborted) {
@@ -222,11 +228,11 @@ async function openModel(win, model) {
   }
 }
 
-async function chooseModel(win) {
+async function chooseModel(win, selected) {
   if (connecting.has(win)) return;
   connecting.add(win);
   try {
-    const location = await chooseLocalPath(win);
+    const location = selected ?? await chooseLocalPath(win);
     if (location && !quitting && !win.isDestroyed()) await openModel(win, location);
   } catch (error) {
     if (!quitting && !win.isDestroyed()) await showWelcome({ win, error: error.message });
@@ -348,9 +354,27 @@ app.on("window-all-closed", closeIfIdle);
 app.whenReady().then(async () => {
   initializeAppearance();
   initializePanelLayout();
+  recents = recentModels(app.getPath("userData"));
   if (process.platform === "darwin" && !app.isPackaged) app.dock.setIcon(icon);
   app.on("activate", () => {
     if (!BrowserWindow.getAllWindows().length && !starting.size) showWelcome();
+  });
+  ipcMain.handle("tomix:recent", (event, action, value) => {
+    if (!fromWelcome(event)) throw new Error("Open the start screen first.");
+    if (action === "open") {
+      const location = recents.find(value);
+      if (!location) throw new Error("This model is no longer in the recent list.");
+      return chooseModel(BrowserWindow.fromWebContents(event.sender), location);
+    }
+    if (action === "remove") recents.remove(value);
+    if (action === "clear") recents.clear();
+    if (action === "enabled" && typeof value === "boolean") recents.setEnabled(value);
+    return recents.list();
+  });
+  ipcMain.handle("tomix:drop-model", (event, location) => {
+    if (!fromWelcome(event) || typeof location !== "string" || !path.isAbsolute(location))
+      throw new Error("Drop one local model file or folder.");
+    return chooseModel(BrowserWindow.fromWebContents(event.sender), location);
   });
   ipcMain.handle("tomix:open-model", event => {
     if (fromWelcome(event)) return chooseModel(BrowserWindow.fromWebContents(event.sender));
@@ -421,7 +445,10 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
     { label: "File", submenu: [
-      { label: "Open Model…", accelerator: "CmdOrCtrl+O", click: () => showWelcome({ panel: "home" }) },
+      { label: "Open Model…", accelerator: "CmdOrCtrl+O", click: (_item, win) => {
+        if (win?.webContents.getURL() === welcomeUrl) win.webContents.send("tomix:choose-local");
+        else showWelcome({ panel: "home" });
+      } },
       { label: "Connect to a Model…", click: () => showWelcome({ panel: "connections" }) },
       { type: "separator" },
       { id: "close-model", label: "Close Model", accelerator: "CmdOrCtrl+W", click: (_item, win) => {

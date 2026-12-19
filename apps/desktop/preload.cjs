@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 if (process.isMainFrame) {
   let mode = ipcRenderer.sendSync('tomix:get-appearance');
@@ -22,6 +22,9 @@ if (process.isMainFrame) {
   if (location.protocol === 'file:') {
     contextBridge.exposeInMainWorld('tomixWorkspace', {
       openModel: () => ipcRenderer.invoke('tomix:open-model'),
+      onChooseLocal: listener => ipcRenderer.on('tomix:choose-local', () => listener()),
+      dropModel: file => ipcRenderer.invoke('tomix:drop-model', webUtils.getPathForFile(file)),
+      recent: (action, value) => ipcRenderer.invoke('tomix:recent', action, value),
       connection: (action, fields) => ipcRenderer.invoke('tomix:connection', action, fields),
       onShowConnections: listener => ipcRenderer.on('tomix:show-connections', () => listener()),
       onShowHome: listener => ipcRenderer.on('tomix:show-home', () => listener()),

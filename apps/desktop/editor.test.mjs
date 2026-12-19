@@ -2529,3 +2529,45 @@ test('quick access and F12 connect DAX references, actions and objects without l
   await box.waitFor({ state: 'hidden' });
   await title('Country');
 });
+
+test('drop a local model and reopen it in place from an optional private recent list', async t => {
+  const { page, model, restart } = await openSample(t, 'qa-fixture', { startAtWelcome: true });
+  const button = (window, name) => window.getByRole('button', { name, exact: true });
+  async function close(window) {
+    await button(window, 'File').click();
+    await window.getByRole('menuitem', { name: 'Close model', exact: true }).click();
+    await window.getByText('No model open').waitFor();
+  }
+  async function drop(window) {
+    const file = join(model, 'tables', 'Sales.tmdl');
+    await window.evaluate(() => {
+      const file = document.createElement('input');
+      file.type = 'file';
+      document.body.append(file);
+    });
+    await window.locator('input[type=file]').setInputFiles(file);
+    await window.evaluate(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(document.querySelector('input[type=file]').files[0]);
+      document.getElementById('home').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+    });
+    await window.getByRole('heading', { name: 'Total Sales', exact: true }).waitFor();
+  }
+  await drop(page);
+  await close(page);
+  const recent = 'Reopen qa-fixture';
+  await button(page, recent).waitFor();
+  const next = await restart();
+  await button(next, recent).click();
+  await next.getByRole('heading', { name: 'Total Sales', exact: true }).waitFor();
+  await close(next);
+  assert.equal(await button(next, recent).count(), 1);
+  await button(next, 'Remove qa-fixture from recent models').click();
+  await button(next, recent).waitFor({ state: 'hidden' });
+  await next.getByLabel('Remember local models').uncheck();
+  await drop(next);
+  await close(next);
+  await next.getByLabel('Remember local models').waitFor();
+  assert.ok(!(await next.getByLabel('Remember local models').isChecked()));
+  assert.equal(await button(next, recent).count(), 0);
+});

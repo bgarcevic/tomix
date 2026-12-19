@@ -49,12 +49,21 @@ async function perform(label, work) {
   busy = true;
   showError('');
   state.textContent = label;
+  document.body.setAttribute('aria-busy', 'true');
+  const start = Date.now();
+  const timer = setInterval(() => {
+    const seconds = Math.floor((Date.now() - start) / 1000);
+    byId('elapsed').textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }, 1000);
   const controls = [...document.querySelectorAll('main :is(button,input,select):not(:disabled)')];
   for (const control of controls) control.disabled = true;
   try { await work(); return true; }
   catch (reason) { showError(reason.message); return false; }
   finally {
     for (const control of controls) control.disabled = false;
+    clearInterval(timer);
+    byId('elapsed').textContent = '';
+    document.body.removeAttribute('aria-busy');
     state.textContent = 'No model open';
     busy = false;
     syncDesktopControls();
@@ -100,6 +109,68 @@ async function readDesktopSessions() {
     syncDesktopControls();
   }
 }
+async function recents(action = 'list', value) {
+  try {
+    const { items, enabled } = await window.tomixWorkspace.recent(action, value);
+    byId('recent-choice').hidden = false;
+    byId('remember-models').checked = enabled;
+    byId('recent').hidden = !items.length;
+    const list = byId('recent-list');
+    list.replaceChildren();
+    for (const { id, name, display } of items) {
+      const row = document.createElement('li');
+      const open = document.createElement('button');
+      open.title = display;
+      open.setAttribute('aria-label', 'Reopen ' + name);
+      open.className = 'recent-model';
+      const title = document.createElement('strong');
+      title.textContent = name;
+      const location = document.createElement('span');
+      location.textContent = display;
+      open.append(title, location);
+      open.onclick = () => perform('Opening ' + name + '…', () => window.tomixWorkspace.recent('open', id));
+      const remove = document.createElement('button');
+      remove.title = 'Remove ' + name + ' from recent models';
+      remove.setAttribute('aria-label', remove.title);
+      remove.className = 'remove-recent';
+      remove.textContent = '×';
+      remove.onclick = () => recents('remove', id);
+      row.append(open, remove);
+      list.append(row);
+    }
+  } catch {
+    if (action !== 'list') {
+      showError('Could not update the recent model list.');
+      void recents();
+    }
+  }
+}
+byId('remember-models').onchange = event => recents('enabled', event.target.checked);
+byId('recent-clear').onclick = () => recents('clear');
+void recents();
+window.addEventListener('focus', () => { if (!busy) void recents(); });
+
+const dropHint = byId('drop-hint');
+window.addEventListener('dragover', event => {
+  event.preventDefault();
+  const valid = !busy && !byId('home').hidden && event.dataTransfer.types.includes('Files');
+  event.dataTransfer.dropEffect = valid ? 'copy' : 'none';
+  dropHint.hidden = !valid;
+});
+window.addEventListener('dragleave', event => { if (!event.relatedTarget) dropHint.hidden = true; });
+window.addEventListener('drop', event => {
+  event.preventDefault();
+  dropHint.hidden = true;
+  if (busy || byId('home').hidden) return;
+  const files = event.dataTransfer.files;
+  if (files.length !== 1) return showError('Drop one model file or folder at a time.');
+  void perform('Opening ' + files[0].name + '…', () => window.tomixWorkspace.dropModel(files[0]));
+});
+window.tomixWorkspace.onChooseLocal(() => {
+  if (busy) return;
+  if (byId('home').hidden) showPanel('home');
+  byId('open-local').click();
+});
 window.tomixWorkspace.onError(showError);
 window.tomixWorkspace.onShowConnections(() => { if (!busy) showPanel('remote'); });
 window.tomixWorkspace.onShowHome(() => { if (!busy) showPanel('home'); });

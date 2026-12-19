@@ -25,9 +25,14 @@
       <h1>Model workspace</h1>
       <p class="intro">Open a semantic model to edit its objects, trace dependencies, or run DAX.</p>
       <div class="options">
-        <button id="open-local"><span class="tile-icon"><svg viewBox="0 0 24 24"><path d="M3 8V5a1 1 0 0 1 1-1h5l2 3h8a2 2 0 0 1 2 2v1"/><path d="M3 9h18l-2 10H5z"/></svg></span><strong>Local model</strong><span class="description">Open a semantic model from your computer.</span><span class="action">Browse <span aria-hidden="true">→</span></span></button>
+        <button id="open-local"><span class="tile-icon"><svg viewBox="0 0 24 24"><path d="M3 8V5a1 1 0 0 1 1-1h5l2 3h8a2 2 0 0 1 2 2v1"/><path d="M3 9h18l-2 10H5z"/></svg></span><strong>Local model</strong><span class="description">Browse or drop a model file or folder here.</span><span class="action">Browse <span aria-hidden="true">→</span></span></button>
         <button data-panel="remote"><span class="tile-icon"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 6v11c0 4 16 4 16 0V6M4 11c0 4 16 4 16 0"/></svg></span><strong>Live connection</strong><span class="description">Connect to a Fabric workspace, an XMLA server, or Power BI Desktop.</span><span class="action">Connect <span aria-hidden="true">→</span></span></button>
       </div>
+      <section id="recent" hidden aria-label="Recent models">
+        <div class="recent-title"><h2>Recent models</h2><button id="recent-clear" type="button">Clear list</button></div>
+        <ul id="recent-list"></ul>
+      </section>
+      <div id="drop-hint" hidden>Drop a model file or folder to open it</div>
     </section>
     <section id="remote" class="flow" hidden>
       <button class="back" data-back>Back</button>
@@ -78,6 +83,12 @@
     </section>
     <p id="error" role="alert" hidden></p>
   </main>
-  <footer><span class="indicator"></span><span id="state" role="status">No model open</span></footer>
+  <footer>
+    <span class="indicator" aria-hidden="true"></span>
+    <span id="state" role="status">No model open</span><span id="elapsed" aria-hidden="true"></span>
+    <label id="recent-choice" hidden title="Keep the last eight local paths on this device. Turning this off clears the list.">
+      <input id="remember-models" type="checkbox">Remember local models
+    </label>
+  </footer>
 </body>
 </html>
