@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { packager } from '@electron/packager';
+import { collectNotices } from './package-notices.mjs';
 
 const desktop = import.meta.dirname;
 const root = resolve(desktop, '../..');
@@ -77,14 +78,15 @@ try {
   const appVersion = system === 'win' ? version.split(/[-+]/)[0] : version;
   const assets = join(staging, 'web');
   await cp(join(web, 'dist'), assets, { recursive: true });
-  const extraResource = [backend, assets, join(root, 'LICENSE'), join(root, 'THIRD-PARTY-NOTICES.md')];
+  const licenses = await collectNotices(root, staging, manifest);
+  const extraResource = [backend, assets, licenses, join(root, 'LICENSE'), join(root, 'THIRD-PARTY-NOTICES.md')];
   const electronNotices = join(staging, 'electron-notices');
   if (system === 'osx') extraResource.push(electronNotices);
   const [bundle] = await packager({
     dir: desktop, out: values.archive ? join(staging, 'packaged') : output, tmpdir: join(staging, 'electron'),
     name: 'Tomix', platform, arch, appVersion, appBundleId: 'io.github.bgarcevic.tomix',
     icon: join(desktop, 'icons/tomix'), asar: true, overwrite: true,
-    ignore: [/^\/out(?:\/|$)/, /^\/(?:editor\.test|package-desktop|smoke-package)\.mjs$/],
+    ignore: [/^\/out(?:\/|$)/, /^\/(?:editor\.test|package-desktop|package-notices|smoke-package)\.mjs$/],
     extraResource,
     afterExtract: system === 'osx' ? [async ({ buildPath }) => {
       // These files normally sit next to the .app. Include them when distributing the .app alone.

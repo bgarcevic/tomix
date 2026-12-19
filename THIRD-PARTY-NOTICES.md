@@ -90,22 +90,51 @@ documentation. Each is an independent implementation:
 
 Code comments that name Tabular Editor types or methods only credit the source of an idea.
 
+## Desktop workflow references
+
+The model explorer and property editor draw on publicly documented
+[Tabular Editor explorer](https://docs.tabulareditor.com/en/features/views/tom-explorer-view.html)
+and [property editing](https://docs.tabulareditor.com/en/how-tos/edit-properties.html) workflows.
+The query workspace draws on the DAX Studio documentation for
+[query building](https://daxstudio.org/docs/features/query-builder/),
+[query-scoped measures](https://daxstudio.org/docs/features/define-measure/),
+[model metrics](https://daxstudio.org/docs/features/model-metrics/) and
+[server timings](https://daxstudio.org/docs/features/traces/server-timings-trace/).
+
+These desktop features are Tomix implementations. They use Tomix's own session
+protocol, DAX tools and provider adapters. No source files, binaries, icons or
+other assets from either application were imported for these features.
+[DAX Studio](https://daxstudio.org/docs/license/) has its own Microsoft Reciprocal
+License. Tomix is an independent project with no affiliation to DAX Studio.
+
 ## NuGet dependencies (redistributed)
 
 | Package | Version | License | Copyright / Project |
 |---------|---------|---------|---------------------|
-| System.Linq.Dynamic.Core | 1.7.2 | Apache-2.0 | Copyright (c) ZZZ Projects / Stef Heyenrath — <https://github.com/zzzprojects/System.Linq.Dynamic.Core> |
-| Dax.Metadata / Dax.Model.Extractor / Dax.ViewModel / Dax.Vpax (VertiPaq-Analyzer) | 1.12.1 | MIT | SQLBI, Copyright (c) Marco Russo — <https://github.com/sql-bi/VertiPaq-Analyzer> |
+| System.Linq.Dynamic.Core | 1.8.1 | Apache-2.0 | Copyright (c) ZZZ Projects / Stef Heyenrath — <https://github.com/zzzprojects/System.Linq.Dynamic.Core> |
+| Dax.Metadata / Dax.Model.Extractor / Dax.ViewModel / Dax.ViewVpaExport / Dax.Vpax (VertiPaq-Analyzer) | 1.13.0 | MIT | Copyright (c) 2019 SQLBI — <https://github.com/sql-bi/VertiPaq-Analyzer> |
 | Dax.Vpax.Obfuscator | 1.2.1 | MIT | SQLBI — <https://github.com/sql-bi/Vpax-Obfuscator> |
-| Microsoft.AnalysisServices (TOM) | 19.114.0 | Microsoft Software License Terms (redistributable client libraries) | Copyright (c) Microsoft Corporation — <https://www.nuget.org/packages/Microsoft.AnalysisServices> |
-| Microsoft.AnalysisServices.AdomdClient | 19.114.0 | Microsoft Software License Terms (redistributable client libraries) | Copyright (c) Microsoft Corporation — <https://www.nuget.org/packages/Microsoft.AnalysisServices.AdomdClient> |
-| Spectre.Console | 0.55.2 | MIT | Copyright (c) Patrik Svensson, Phil Scott, Nils Andresen — <https://github.com/spectreconsole/spectre.console> |
-| System.CommandLine | 2.0.8 | MIT | Copyright (c) .NET Foundation — <https://github.com/dotnet/command-line-api> |
-| Microsoft.Identity.Client (MSAL) | 4.66.2 | MIT | Copyright (c) Microsoft Corporation — <https://github.com/AzureAD/microsoft-authentication-library-for-dotnet> |
-| Microsoft.Identity.Client.Extensions.Msal | 4.66.2 | MIT | Copyright (c) Microsoft Corporation — (same project as above) |
-| System.Security.Cryptography.ProtectedData | 9.0.0 | MIT | Copyright (c) .NET Foundation — <https://github.com/dotnet/runtime> |
-| Jint | 4.16.4 | BSD-2-Clause | Copyright (c) 2013, Sebastien Ros — <https://github.com/sebastienros/jint> |
-| Acornima (Jint dependency) | 1.7.0 | BSD-3-Clause | Copyright (c) Adam Simon — <https://github.com/adams85/acornima> |
+| Dax.Vpax.Obfuscator.Common | 1.0.3 | MIT | Copyright (c) 2024 SQLBI |
+| Microsoft.AnalysisServices (TOM) | 19.120.4 | [Microsoft Software License Terms](https://go.microsoft.com/fwlink/?linkid=852989) | Copyright (c) Microsoft Corporation — <https://www.nuget.org/packages/Microsoft.AnalysisServices> |
+| Microsoft.AnalysisServices.AdomdClient | 19.120.4 | [Microsoft Software License Terms](https://go.microsoft.com/fwlink/?linkid=852895) | Copyright (c) Microsoft Corporation — <https://www.nuget.org/packages/Microsoft.AnalysisServices.AdomdClient> |
+| Spectre.Console / Spectre.Console.Ansi | 0.57.2 | MIT | Copyright (c) Patrik Svensson, Phil Scott, Nils Andresen, Cédric Luthi — <https://github.com/spectreconsole/spectre.console> |
+| System.CommandLine | 3.0.1 | MIT | Copyright (c) .NET Foundation — <https://github.com/dotnet/command-line-api> |
+| Microsoft.Identity.Client (MSAL) | 4.93.0 | MIT | Copyright (c) Microsoft Corporation — <https://github.com/AzureAD/microsoft-authentication-library-for-dotnet> |
+| Microsoft.Identity.Client.Extensions.Msal | 4.93.0 | MIT | Copyright (c) Microsoft Corporation — (same project as above) |
+| Microsoft.Identity.Client.Broker | 4.83.3 | MIT | Copyright (c) Microsoft Corporation |
+| Microsoft.Identity.Client.NativeInterop | 0.20.4 | MIT | Copyright (c) Microsoft Corporation |
+| Microsoft.IdentityModel.Abstractions | 8.14.0 | MIT | Copyright (c) Microsoft Corporation |
+| Newtonsoft.Json | 13.0.3 | MIT | Copyright (c) 2008 James Newton-King |
+| System.IO.Packaging | 8.0.1 | MIT | Copyright (c) Microsoft Corporation |
+| System.CodeDom / System.Management / System.Security.Cryptography.ProtectedData | 11.0.1 | MIT | Copyright (c) Microsoft Corporation — <https://github.com/dotnet/runtime> |
+| Jint | 4.18.2 | BSD-2-Clause | Copyright (c) 2013, Sebastien Ros — <https://github.com/sebastienros/jint> |
+| Antlr4.Runtime.Standard | 4.13.1 | [BSD-3-Clause](licenses/ANTLR.txt) | Copyright (c) 2012–2020 The ANTLR Project — [upstream license](https://github.com/antlr/antlr4/blob/4.13.1/LICENSE.txt) |
+| Acornima (Jint dependency) | 1.9.1 | BSD-3-Clause | Copyright (c) Adam Simon — <https://github.com/adams85/acornima> |
+
+The MIT terms reproduced above apply to each MIT component with its respective
+copyright notice. The desktop distribution also includes the .NET and ASP.NET
+Core runtime packs under their own MIT licenses. The versions and packaged
+license files are in `licenses/NuGet` beside this document.
 
 `MinVer` (build-time only, not redistributed) and the test-only packages (`xunit`,
 `Microsoft.NET.Test.Sdk`, `coverlet.collector`) are not shipped in released artifacts and are
@@ -113,9 +142,8 @@ omitted here.
 
 ### Apache-2.0 components
 
-`System.Linq.Dynamic.Core` is licensed under the Apache License, Version 2.0. A copy of the license
-is available at <https://www.apache.org/licenses/LICENSE-2.0>. The project distributes no separate
-`NOTICE` file; no additional notices are required beyond this attribution.
+The [Apache License 2.0](licenses/Apache-2.0.txt) applies to `System.Linq.Dynamic.Core`.
+The original text is available from the [Apache Software Foundation](https://www.apache.org/licenses/LICENSE-2.0.txt).
 
 ### BSD components
 
@@ -179,6 +207,12 @@ OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ---
 
 ## Desktop editor
+
+Use **Help → Show Third-Party Notices** to locate this file. `licenses/Web.md`
+contains the notices for React, React DOM, Scheduler, Lucide, Monaco and
+react-resizable-panels. `licenses/Monaco-ThirdPartyNotices.txt` contains Monaco's
+upstream third-party notices. Electron's license and Chromium's notices are in
+`electron-notices` on macOS and alongside the executable on Windows and Linux.
 
 The desktop editor uses [Monaco Editor](https://github.com/microsoft/monaco-editor) under the MIT
 License. Its bundled [Codicons](https://github.com/microsoft/vscode-codicons) icon font is by

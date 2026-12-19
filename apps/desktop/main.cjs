@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } = require("electron");
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -457,6 +457,10 @@ app.whenReady().then(async () => {
       } },
     ] },
     { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
+    { role: "help", submenu: [
+      { label: "Show Third-Party Notices", click: () => shell.showItemInFolder(
+        path.join(app.isPackaged ? process.resourcesPath : path.resolve(__dirname, "../.."), "THIRD-PARTY-NOTICES.md")) },
+    ] },
   ]));
   app.on("browser-window-focus", (_event, win) => updateCloseMenu(win));
   // Electron launchers can insert Chromium switches before the application path.

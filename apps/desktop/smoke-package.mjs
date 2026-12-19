@@ -30,6 +30,20 @@ try {
   assert.equal(info.arch, process.arch, 'Electron architecture must match the native test runner');
   if (expectedVersion) assert.equal(info.version, expectedVersion, 'Desktop version');
 
+  const licenses = join(info.resources, 'licenses');
+  const readNotice = name => readFile(join(licenses, name), 'utf8');
+  assert.match(await readNotice('Apache-2.0.txt'), /Apache License/);
+  assert.match(await readNotice('ANTLR.txt'), /The ANTLR Project/);
+  assert.match(await readNotice('Monaco-ThirdPartyNotices.txt'), /THIRD-PARTY SOFTWARE NOTICES/i);
+  const bundled = await readNotice('Web.md');
+  for (const name of ['monaco-editor', 'react', 'react-dom', 'react-resizable-panels', 'lucide-react', 'scheduler'])
+    assert.ok(bundled.includes('## ' + name + ' - '), 'Missing web notice for ' + name);
+  const runtime = await readdir(join(licenses, 'NuGet'));
+  for (const name of ['Microsoft.NETCore.App.Runtime', 'Microsoft.AspNetCore.App.Runtime', 'Dax.Metadata'])
+    assert.ok(runtime.some(file => file.startsWith(name + '.') && /license/i.test(file)), 'Missing license for ' + name);
+  const electronNotices = process.platform === 'darwin' ? join(info.resources, 'electron-notices') : resolve(info.resources, '..');
+  for (const file of ['LICENSE', 'LICENSES.chromium.html'])
+    assert.ok((await readFile(join(electronNotices, file))).length > 100, 'Missing Electron notice ' + file);
   const backend = join(info.resources, 'backend');
   const manifest = JSON.parse(await readFile(join(backend, 'Tomix.Cli.deps.json'), 'utf8'));
   const rid = { darwin: 'osx', win32: 'win', linux: 'linux' }[process.platform] + '-' + info.arch;
