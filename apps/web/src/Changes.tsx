@@ -1,5 +1,6 @@
 import { Check, History, Redo2, Save, Undo2 } from 'lucide-react';
-import { changedKeys, propertyLabel, type Draft } from './properties';
+import { validDraft } from './drafts';
+import { changedKeys, propertyLabel, type Draft, type Values } from './properties';
 import type { Change, HistoryStep, Status, Snapshot, ModelObject } from './session';
 
 function PropertyDiff({ draft }: { draft: Draft }) {
@@ -16,6 +17,32 @@ function PropertyDiff({ draft }: { draft: Draft }) {
     );
 }
 
+export function DraftConflicts({ draft, live, disabled, resolve }: {
+    draft: Draft;
+    live: Values;
+    disabled: boolean;
+    resolve(draft: Draft, key: string, current: string | undefined, keepEdit: boolean): void;
+}) {
+    return <section className="draft-conflicts" aria-label="Conflicting edits">
+        <h2>This object changed while you were editing</h2>
+        {changedKeys(draft).filter(key => draft.base[key] !== live[key]).map(key =>
+            <article key={key}>
+                <h3>{propertyLabel(key)}</h3>
+                <div className="compared-fields">
+                    <div><small>In the session</small><pre>{live[key] === undefined ? 'No longer editable' : live[key] || 'Empty'}</pre></div>
+                    <div><small>Your draft</small><pre>{draft.values[key] || 'Empty'}</pre></div>
+                </div>
+                <div className="conflict-actions">
+                    <button disabled={disabled} onClick={() => resolve(draft, key, live[key], false)}>Use session value</button>
+                    {live[key] !== undefined && <button disabled={disabled} onClick={() => resolve(draft, key, live[key], true)}>
+                        Keep my edit
+                    </button>}
+                </div>
+            </article>)}
+        <p className="hint">Your choices update this draft. Apply when ready.</p>
+    </section>;
+}
+
 export function Changes({
     status,
     model,
@@ -23,11 +50,14 @@ export function Changes({
     steps,
     events,
     appliedDrafts,
-    draft,
+    drafts,
+    conflicts,
+    canApplyAll,
+    applyAll,
+    discard,
     canUndo,
     canRedo,
     canSave,
-    onEdit,
     undo,
     redo,
     save,
@@ -36,13 +66,16 @@ export function Changes({
     model: Snapshot;
     select(object: ModelObject): void;
     steps: HistoryStep[];
-    appliedDrafts: Record<string, Draft>;
+    appliedDrafts: Record<string, Draft[]>;
     events: Record<string, Change[]>;
-    draft?: Draft;
+    drafts: Draft[];
+    conflicts: ReadonlySet<string>;
+    canApplyAll: boolean;
+    applyAll(): void;
+    discard(draft: Draft): void;
     canUndo: boolean;
     canRedo: boolean;
     canSave: boolean;
-    onEdit(): void;
     undo(): void;
     redo(): void;
     save(): void;
@@ -55,9 +88,10 @@ export function Changes({
             aria-label={'Inspect ' + object.path} title={object.path}>{change.path}</button> : change.path;
     }
     const modifier = navigator.platform.includes('Mac') ? '⌘' : 'Ctrl+';
+    const multiple = drafts.length > 1;
     const saveLabel = status?.workspace
-        ? draft ? 'Apply, save and sync' : 'Save and sync'
-        : draft ? 'Apply and save' : 'Save model';
+        ? multiple ? 'Apply all, save and sync' : drafts.length ? 'Apply, save and sync' : 'Save and sync'
+        : multiple ? 'Apply all and save' : drafts.length ? 'Apply and save' : 'Save model';
     return (
         <section className="sheet changes">
             <div className="breadcrumb">
@@ -69,13 +103,33 @@ export function Changes({
                 </div>
                 <h1>Review changes</h1>
             </div>
-            {draft && (
+            {drafts.length > 0 && (
                 <section className="draft-review">
                     <div className="title-row">
-                        <h2>Unapplied draft</h2>
-                        <button onClick={onEdit}>Return to editor</button>
+                        <h2>{multiple ? drafts.length + ' unapplied drafts' : 'Unapplied draft'}</h2>
+                        <button disabled={!canApplyAll} onClick={applyAll}>
+                            {multiple ? 'Apply all to session' : 'Apply to session'}
+                        </button>
                     </div>
-                    <PropertyDiff draft={draft} />
+                    <p className="hint">Only you can see these drafts. Apply them to share one undo step with this session.</p>
+                    {drafts.map(item => {
+                        const object = byId.get(item.object.id);
+                        return <article key={item.object.id}>
+                            <div className="title-row">
+                                {object ? <button className="change-link" onClick={() => select(object)}
+                                    aria-label={'Edit draft for ' + object.path}>{object.path}</button>
+                                    : <strong>{item.object.path} · No longer in the session</strong>}
+                                <button onClick={() => discard(item)} aria-label={'Discard draft for ' + item.object.path}>
+                                    Discard
+                                </button>
+                            </div>
+                            {object && conflicts.has(object.id) && <p className="hint">
+                                This object changed in the session. <button className="change-link" onClick={() => select(object)}>Review conflicts</button>
+                            </p>}
+                            {!validDraft(item) && <p className="hint">Complete the required fields in the editor.</p>}
+                            <PropertyDiff draft={item} />
+                        </article>;
+                    })}
                 </section>
             )}
             <div className="section-title">
@@ -109,7 +163,12 @@ export function Changes({
                                     {appliedDrafts[step.transaction] && (
                                         <details className="step-diff">
                                             <summary>Property changes</summary>
-                                            <PropertyDiff draft={appliedDrafts[step.transaction]} />
+                                            {appliedDrafts[step.transaction].map(item => (
+                                                <article key={item.object.id}>
+                                                    {appliedDrafts[step.transaction].length > 1 && <strong>{item.object.path}</strong>}
+                                                    <PropertyDiff draft={item} />
+                                                </article>
+                                            ))}
                                         </details>
                                     )}
                                 </div>

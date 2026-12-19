@@ -2661,3 +2661,131 @@ for (const primary of [false, true]) {
     await page.getByText('No pending changes').waitFor();
   });
 }
+
+test('following another object keeps both drafts private, reviews them together and applies one undo step', async t => {
+  const { page, model } = await openSample(t, 'qa-fixture');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const description = page.getByLabel('Description', { exact: true });
+  const sales = join(model, 'tables', 'Sales.tmdl');
+  const customer = join(model, 'tables', 'Customer.tmdl');
+  const before = [await readFile(sales, 'utf8'), await readFile(customer, 'utf8')];
+  const prompts = [];
+  page.on('dialog', async dialog => { prompts.push(dialog.message()); await dialog.dismiss(); });
+  await description.fill('Sales review note');
+  await button('Customer').click();
+  assert.deepEqual(prompts, [], 'browsing another object should not ask to discard the current draft');
+  await page.getByRole('heading', { name: 'Customer', exact: true }).waitFor();
+  await description.fill('Customer review note');
+  await button('Back to Total Sales').click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Description"]')?.value === 'Sales review note');
+  await page.keyboard.press('ControlOrMeta+s');
+  const changes = page.getByRole('heading', { name: 'Review changes' });
+  await changes.waitFor();
+  await page.locator('.draft-review').getByText('Sales review note').waitFor();
+  await page.locator('.draft-review').getByText('Customer review note').waitFor();
+  assert.equal(await page.locator('html').getAttribute('data-unsaved-draft'), 'true');
+  await button('Apply all to session').click();
+  await page.getByText('Applied to session', { exact: true }).waitFor();
+  assert.equal(await page.locator('.step').count(), 1);
+  assert.equal(await page.locator('html').getAttribute('data-unsaved-draft'), 'false');
+  assert.equal(await readFile(sales, 'utf8'), before[0]);
+  assert.equal(await readFile(customer, 'utf8'), before[1]);
+  await button('Undo').click();
+  await page.getByText('Undid last step', { exact: true }).waitFor();
+  await button('Model editor').click();
+  await description.waitFor();
+  assert.notEqual(await description.inputValue(), 'Sales review note');
+  await button('Review & save').click();
+  await button('Redo').click();
+  await page.getByText('Redid last step', { exact: true }).waitFor();
+  await button('Save model').click();
+  await page.getByText('Model saved', { exact: true }).waitFor();
+  assert.match(await readFile(sales, 'utf8'), /Sales review note/);
+  assert.match(await readFile(customer, 'utf8'), /Customer review note/);
+});
+
+test('applying several drafts rolls back a rejected write and keeps both editable', async t => {
+  const { page } = await openSample(t, 'qa-fixture');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const description = page.getByLabel('Description', { exact: true });
+  await description.waitFor();
+  const calls = [];
+  let reject = true;
+  await page.routeWebSocket(url => url.pathname === '/ws', socket => {
+    const host = socket.connectToServer();
+    socket.onMessage(raw => {
+      const request = JSON.parse(String(raw));
+      if (['transaction.begin', 'transaction.commit', 'transaction.rollback', 'object.set', 'session.save'].includes(request.method))
+        calls.push(request.method);
+      if (request.method === 'object.set' && request.params.set.description === 'Second note' && reject) {
+        reject = false;
+        socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'Fixture rejected second note.' } }));
+      } else host.send(raw);
+    });
+  });
+  await page.reload();
+  await description.fill('First note');
+  await button('Customer').click();
+  await page.getByRole('heading', { name: 'Customer', exact: true }).waitFor();
+  await description.fill('Second note');
+  await button('Review & save').click();
+  await button('Apply all and save').click();
+  await page.getByText(/Fixture rejected second note/).waitFor();
+  assert.deepEqual(calls, ['transaction.begin', 'object.set', 'object.set', 'transaction.rollback']);
+  assert.equal(await page.locator('.draft-review ins').count(), 2);
+  assert.equal(await page.locator('.step').count(), 0);
+  await button('Apply all to session').click();
+  await page.getByText('Applied to session', { exact: true }).waitFor();
+  assert.deepEqual(calls.slice(-4), ['transaction.begin', 'object.set', 'object.set', 'transaction.commit']);
+  assert.equal(await page.locator('.step').count(), 1);
+});
+
+test('a concurrent CLI change can be resolved one field at a time without dropping the remaining draft', async t => {
+  const { page, model, desktop, env } = await openSample(t, 'qa-fixture');
+  const { promisify } = await import('node:util');
+  const { execFile } = await import('node:child_process');
+  const cli = resolve(desktop, '../../src/Tomix.Cli/bin/Debug/net10.0', process.platform === 'win32' ? 'Tomix.Cli.exe' : 'Tomix.Cli');
+  const otherEdit = (field, value) => promisify(execFile)(cli, ['set', 'Sales/Total Sales', '--set', field + '=' + value, '--model', model], { env });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const description = page.getByLabel('Description', { exact: true });
+  const folder = page.getByLabel('Display folder', { exact: true });
+  await description.fill('Desktop description');
+  await folder.fill('Desktop folder');
+  await button('Customer').click();
+  await page.getByRole('heading', { name: 'Customer', exact: true }).waitFor();
+  await otherEdit('description', 'CLI description');
+  await button('Back to Total Sales').click();
+  await page.getByText('Object changed in session', { exact: true }).waitFor();
+  await button('Use session value').click();
+  assert.equal(await description.inputValue(), 'CLI description');
+  assert.equal(await folder.inputValue(), 'Desktop folder');
+  await otherEdit('displayFolder', 'CLI folder');
+  await page.getByText('CLI folder', { exact: true }).waitFor();
+  await button('Keep my edit').click();
+  assert.equal(await folder.inputValue(), 'Desktop folder');
+  await button('Apply edits').click();
+  await page.getByText('Applied to session', { exact: true }).waitFor();
+  await page.keyboard.press('ControlOrMeta+s');
+  await page.getByText('Model saved', { exact: true }).waitFor();
+  const saved = await readFile(join(model, 'tables', 'Sales.tmdl'), 'utf8');
+  assert.match(saved, /CLI description/);
+  assert.match(saved, /displayFolder: Desktop folder/);
+  assert.doesNotMatch(saved, /Desktop description|CLI folder/);
+});
+
+test('the explorer tests a background measure draft and keeps it available for editing', async t => {
+  const { page } = await openSample(t, 'qa-fixture');
+  const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByLabel('Name', { exact: true }).waitFor();
+  await replaceEditorText(page, page, "SUM ( 'Sales'[Quantity] ) * 27");
+  await button('Customer').click();
+  await page.getByRole('heading', { name: 'Customer', exact: true }).waitFor();
+  await button('Total Sales').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Test draft in DAX', exact: true }).click();
+  await page.locator('.query-editor-pane .view-lines').filter({ hasText: /DEFINE.*Quantity.*27/s }).waitFor();
+  await button('Model editor').click();
+  await button('Back to Total Sales').click();
+  await page.locator('.view-lines').filter({ hasText: /Quantity.*27/ }).waitFor();
+  await button('Discard draft').click();
+  await page.getByText('No pending changes').waitFor();
+});

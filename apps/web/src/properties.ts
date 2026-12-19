@@ -1,7 +1,7 @@
-import type { Detail } from './session';
+import type { Detail, ModelObject } from './session';
 
 export type Values = Record<string, string>;
-export type Draft = { id: string; base: Values; values: Values };
+export type Draft = { object: ModelObject; base: Values; values: Values };
 export function propertyLabel(key: string) {
     if (key === 'databaseId') return 'Database ID';
     if (key === 'defaultPowerBIDataSourceVersion') return 'Default Power BI data source version';

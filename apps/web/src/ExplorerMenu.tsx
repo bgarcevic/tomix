@@ -26,10 +26,11 @@ export interface MenuAnchor {
     above: number;
 }
 
-export function ExplorerMenu({ anchor, object, available, close, perform, onObjectAction, query }: {
+export function ExplorerMenu({ anchor, object, available, close, perform, onObjectAction, query, hasDraft }: {
     anchor: MenuAnchor;
     object: ModelObject;
     query: boolean;
+    hasDraft: boolean;
     onObjectAction(action: ObjectAction, object: ModelObject): void;
     available?: TableActionAvailability;
     close(): void;
@@ -97,7 +98,7 @@ export function ExplorerMenu({ anchor, object, available, close, perform, onObje
                 dismiss();
                 perform(key, object);
             }}><Icon size={15} aria-hidden="true" />{label}</button>)}
-        {object.type === 'Measure' && item('test', 'Test measure in DAX', SquareTerminal)}
+        {object.type === 'Measure' && item('test', hasDraft ? 'Test draft in DAX' : 'Test measure in DAX', SquareTerminal)}
         {(object.type === 'Column' || object.type === 'CalculatedColumn') && item('values', 'Preview distinct values in DAX', SquareTerminal)}
         {query && reference && item('insert', 'Insert in query', TextCursorInput)}
         {reference && item('copyReference', 'Copy DAX reference', Copy)}

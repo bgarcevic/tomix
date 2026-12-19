@@ -12,6 +12,8 @@ and the API surface that major versions protect.
 
 ### Added
 
+- Unapplied desktop drafts stay available as you navigate. Review drafts together,
+  apply them as one undo step and resolve individual fields changed by another client.
 - The desktop explorer can group fields by display folder and filter by type
   and visibility. Use **F2** to rename, **F4** to find a property and **Alt+←**
   or **Alt+→** to return to an object. Open a measure draft as a query-scoped

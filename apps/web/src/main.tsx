@@ -27,7 +27,8 @@ import {
 } from 'lucide-react';
 import { CreateObject, objectLabel, type CreateInput } from './CreateObject';
 import { BulkPanel } from './BulkPanel';
-import { Changes } from './Changes';
+import { Changes, DraftConflicts } from './Changes';
+import { applyDrafts, useDrafts, useReviewConflicts, validDraft } from './drafts';
 import { QueryWorkspace, useQueryTabs } from './QueryWorkspace';
 import { canRefresh, RefreshButton, RefreshReview, useDataRefresh } from './DataRefresh';
 import { RefreshLog, RefreshLogButton } from './RefreshLog';
@@ -103,13 +104,15 @@ function App() {
     const [detail, setDetail] = useState<Detail>();
     const [deps, setDeps] = useState<Dependencies>();
     const [depsError, setDepsError] = useState('');
-    const [draft, setDraft] = useState<Draft>();
+    const { drafts, editDraft, removeDrafts, resolveField } = useDrafts();
+    const conflicts = useReviewConflicts(tab === 'Changes' ? session : null, status?.version, drafts);
+    const pending = Array.from(drafts.values());
     const [busy, setBusy] = useState(false);
     const busyRef = useRef(false);
     const [notice, setNotice] = useState('');
     const [deploymentWarning, setDeploymentWarning] = useState('');
     const [configuringWorkspace, setConfiguringWorkspace] = useState(false);
-    const [appliedDrafts, setAppliedDrafts] = useState<Record<string, Draft>>({});
+    const [appliedDrafts, setAppliedDrafts] = useState<Record<string, Draft[]>>({});
     const lastSession = useRef(session);
     if (session) lastSession.current = session;
     const [dialog, setDialog] = useState<'new' | 'delete' | 'reload' | 'overwrite' | null>(null);
@@ -129,6 +132,7 @@ function App() {
     const propertiesAvailable = tab === 'Model' && !bulk && !inspectingModel;
     const leftPanel = panelSettings.panels.explorerRight ? 'properties' : 'explorer';
     const rightPanel = leftPanel === 'explorer' ? 'properties' : 'explorer';
+    const draft = selected && drafts.get(selected.id);
     const properties = detail && valuesOf(detail);
     const values = draft
         ? { ...properties, ...Object.fromEntries(changedKeys(draft).map((k) => [k, draft.values[k]])) }
@@ -154,7 +158,7 @@ function App() {
         leaf(status?.model?.replace(/[\\/]definition[\\/]?$/i, '')).replace(/\.SemanticModel$/i, '') ||
         model.name ||
         'Model';
-    const pendingDraft = bulkDirty || !!draft || (dialog === 'new' && createDirty);
+    const pendingDraft = bulkDirty || pending.length > 0 || (dialog === 'new' && createDirty);
     const readonly = busy || !session;
     const supportsMetrics = capabilities.includes('model.metrics');
     const canAnalyze = supportsMetrics && !!status?.dataTarget && !status.sourceUnavailable &&
@@ -162,11 +166,12 @@ function App() {
     useEffect(() => {
         if (!session || !status?.dataTarget) setMetricsOpen(false);
     }, [session, dataSource]);
-    const canApply = !readonly && !!draft && detail?.id === draft.id && selected?.id === draft.id &&
-        !conflict && (!Object.hasOwn(draft.values, 'name') || !!draft.values.name.trim()) &&
-        (!measure || !!draft.values.expression?.trim());
+    const canApply = !readonly && !bulk && !!draft && detail?.id === draft.object.id && !conflict && validDraft(draft);
+    const canApplyAll = !readonly && !bulkDirty && !status?.transaction && pending.length > 0 &&
+        !conflict && !conflicts.size && pending.every(item => validDraft(item) && (model.root?.id === item.object.id ||
+            model.objects.some(o => o.id === item.object.id)));
     const canSave = !readonly && !!status && !status.transaction && status.state !== 'stale' &&
-        !status.sourceUnavailable && !bulkDirty && (draft ? canApply : status.dirty || !!status.workspace);
+        !status.sourceUnavailable && !bulkDirty && (pending.length ? canApplyAll : status.dirty || !!status.workspace);
     const canUseHistory = !readonly && !pendingDraft && !status?.transaction;
     const canUndo = canUseHistory && !!status?.undoSteps;
     const canRedo = canUseHistory && !!status?.redoSteps;
@@ -278,8 +283,6 @@ function App() {
     }
     function toggleMeasure(o: ModelObject) {
         if (busyRef.current || !leaveBulk()) return;
-        if (draft && !window.confirm('Discard your unapplied object edits?')) return;
-        setDraft(undefined);
         const next = new Set(bulk ? bulkIds : selected?.type === 'Measure' ? [selected.id] : []);
         if (!next.delete(o.id)) next.add(o.id);
         if (next.size < 2) {
@@ -292,7 +295,6 @@ function App() {
     }
     function select(o: ModelObject, direction?: 'back' | 'forward') {
         if (busyRef.current || !leaveBulk()) return false;
-        if (o.id !== selected?.id && draft && !window.confirm('Discard your unapplied edits to this object?')) return false;
         setBulkIds(new Set());
         setPropertyFocus(undefined);
         if (o.id !== selected?.id) {
@@ -307,7 +309,6 @@ function App() {
             setDetail(undefined);
             setDeps(undefined);
             setDepsError('');
-            setDraft(undefined);
             setSelection(o);
         }
         setTab('Model');
@@ -330,17 +331,7 @@ function App() {
             detail.id !== selected.id
         )
             return;
-        setDraft((old) => {
-            // Newly touched fields start from the latest session value, even if a different field already has a draft.
-            const base = { ...(old?.base || properties) };
-            if (!old || old.base[field] === old.values[field]) base[field] = properties[field];
-            const next = {
-                id: selected.id,
-                base,
-                values: { ...(old?.values || properties), [field]: value },
-            };
-            return changedKeys(next).length ? next : undefined;
-        });
+        editDraft(selected, properties, field, value);
     }
     async function act(work: () => Promise<void>) {
         if (!session || busyRef.current) return;
@@ -357,39 +348,12 @@ function App() {
             setBusy(false);
         }
     }
-    async function apply(saveAfterApply = false) {
-        if (!session || !draft || !selected || !canApply) return;
-        const change = Object.fromEntries(changedKeys(draft).map((k) => [k, draft.values[k]]));
+    async function apply(items: Draft[], saveAfterApply = false) {
+        if (!session || !items.length) return;
         await act(async () => {
-            // Compare and write under the same lease so another client cannot overwrite this draft between the two.
-            await session.call('transaction.begin', { label: `Edit ${selected.name}` });
-            try {
-                const live = valuesOf(
-                    await session.call<Detail>('object.get', {
-                        id: draft.id,
-                        type: selected.type,
-                        editable: true,
-                    }),
-                );
-                if (conflicting(draft, live))
-                    throw new Error(
-                        'This object changed in the session. Review your draft, then discard it to load the latest version.',
-                    );
-                await session.call('object.set', { id: draft.id, type: selected.type, set: change });
-                const committed = await session.call<{ transaction: string }>('transaction.commit');
-                setAppliedDrafts((previous) => ({ ...previous, [committed.transaction]: draft }));
-            } catch (e) {
-                try {
-                    await session.call('transaction.rollback');
-                } catch (rollback) {
-                    throw new Error(
-                        `${message(e)} · ${message(rollback)}. Check the session history before retrying.`,
-                    );
-                }
-                throw e;
-            }
-
-            setDraft(undefined);
+            const transaction = await applyDrafts(session, items);
+            setAppliedDrafts(previous => ({ ...previous, [transaction]: items }));
+            removeDrafts(items);
             setRevision((v) => v + 1);
             if (saveAfterApply) await persistModel();
             else {
@@ -407,13 +371,18 @@ function App() {
         });
     }
     function save() {
+        if (!bulkDirty && tab !== 'Changes' && (pending.length > 1 || (pending.length && !draft))) {
+            go('Changes');
+            setNotice('Review all drafts before saving.');
+            return;
+        }
         if (!canSave) {
             if (bulkDirty) setNotice('Apply your bulk edits before saving the model.');
-            else if (draft && !canApply) setNotice('Review your unapplied edits in the model editor before saving.');
+            else if (pending.length && !canApplyAll) setNotice('Review your unapplied edits in the model editor before saving.');
             else if (status && !readonly && !status.dirty && !status.workspace && !draft) setNotice('No model changes to save.');
             return;
         }
-        if (draft) void apply(true);
+        if (pending.length) void apply(pending, true);
         else void act(() => persistModel());
     }
     async function persistModel(force = false) {
@@ -466,9 +435,9 @@ function App() {
             if (!event.repeat) toggleChecks();
             return;
         }
-        if (!modalOpen && tab === 'Model' && key === 'enter' && !event.shiftKey && canApply) {
+        if (!modalOpen && tab === 'Model' && key === 'enter' && !event.shiftKey && canApply && draft && !target?.closest('.tree-scroll')) {
             event.preventDefault();
-            if (!event.repeat) void apply();
+            if (!event.repeat) void apply([draft]);
             return;
         }
         if (!modalOpen && key === 's' && event.shiftKey) {
@@ -506,8 +475,8 @@ function App() {
         return () => window.removeEventListener('keydown', shortcut, true);
     }, []);
     function newObject(tableId?: string) {
-        if (draft || bulkDirty) {
-            setError('Apply or discard your draft before creating another object.');
+        if (bulkDirty) {
+            setError('Apply or discard your bulk edits before creating another object.');
             return;
         }
         setMeasureTableId(tableId);
@@ -521,7 +490,7 @@ function App() {
             queryPreview: !readonly,
             queryCount: !readonly,
             refresh: canRefresh({ kind: 'table', table: table.name }, dataRefresh, session, status, capabilities, readonly),
-            newMeasure: !readonly && !draft && !bulkDirty && capabilities.includes('object.add'),
+            newMeasure: !readonly && !bulkDirty && capabilities.includes('object.add'),
         };
     }
     function openTableQuery(table: ModelObject, count = false) {
@@ -594,7 +563,6 @@ function App() {
         if (!session || !removeTarget) return;
         void act(async () => {
             await session.call('object.remove', { id: removeTarget.id, type: removeTarget.type });
-            setDraft(undefined);
             setDetail(undefined);
             setSelection(undefined);
             setDialog(null);
@@ -602,11 +570,29 @@ function App() {
             setNotice(`${objectLabel(removeTarget.type)} deleted`);
         });
     }
-    function testMeasure(object: ModelObject, expression?: string) {
-        const table = model.objects.find(o => o.type === 'Table' && o.path === tablePath(object.path));
-        if (!table || busyRef.current || !leaveBulk()) return;
-        queries.add(measureQuery(object.name, table.name, expression), object.name + (expression ? ' · Draft' : ''));
-        setTab('Queries');
+    function testMeasure(object: ModelObject) {
+        const tableName = model.objects.find(o => o.type === 'Table' && o.path === tablePath(object.path))?.name;
+        if (!tableName || !session || busyRef.current || !leaveBulk()) return;
+        const item = drafts.get(object.id);
+        const changed = item && changedKeys(item);
+        const name = item && changed?.includes('name') ? item.values.name : object.name;
+        const expression = item && changed?.includes('expression') ? item.values.expression : undefined;
+        const openTest = (value?: string) => {
+            if (!name.trim() || (value !== undefined && !value.trim())) {
+                setError('Enter a measure name and expression before testing the draft.');
+                return;
+            }
+            const suffix = item ? ' · Draft' : value ? ' · Session' : '';
+            queries.add(measureQuery(name, tableName, value), name + suffix);
+            setTab('Queries');
+        };
+        // A right-click can target a different measure from the one in the inspector.
+        if (expression !== undefined || (!item && !status?.dirty)) openTest(expression);
+        else if (detail?.id === object.id && properties?.expression) openTest(properties.expression);
+        else void act(async () => {
+            const current = await session.call<Detail>('object.get', { id: object.id, type: object.type, editable: true });
+            openTest(valuesOf(current).expression);
+        });
     }
     function onObjectAction(action: ObjectAction, object: ModelObject) {
         if (readonly) return;
@@ -655,14 +641,14 @@ function App() {
             if (tableActions(table).newMeasure)
                 items.push({ label: 'New measure', detail: table.name, execute: () => newObject(table.id) });
         }
-        if (!pendingDraft && capabilities.includes('object.add'))
+        if (!bulkDirty && capabilities.includes('object.add'))
             items.push({ label: 'New object', execute: () => newObject() });
         if (selected && !bulk) {
             items.push({ label: 'Filter properties', detail: selected.name, shortcut: 'F4', execute: () => showProperties(selected, 'filter') });
             if (detail?.writableProperties?.includes('name'))
                 items.push({ label: 'Rename object', detail: selected.name, shortcut: 'F2', execute: () => showProperties(selected, 'name') });
             if (measure) items.push({ label: draft ? 'Test measure draft' : 'Test measure', detail: selected.name,
-                execute: () => testMeasure(selected, draft || status?.dirty ? values?.expression : undefined) });
+                execute: () => testMeasure(selected) });
             if (column) items.push({ label: 'Preview distinct values in DAX', detail: selected.name, execute: () => onObjectAction('values', selected) });
         }
         return items;
@@ -735,8 +721,8 @@ function App() {
                                 {name === 'Queries' && tab !== name && latestQuery > seenQuery && (
                                     <span className="pending-dot" aria-label="New query results" />
                                 )}
-                                {name === 'Changes' && status?.dirty && (
-                                    <span className="pending-dot" aria-label="Unsaved edits" />
+                                {name === 'Changes' && (status?.dirty || pending.length > 0) && (
+                                    <span className="pending-dot" aria-hidden="true" title="Unsaved edits" />
                                 )}
                             </button>
                         );
@@ -782,11 +768,11 @@ function App() {
                     <AlertCircle size={16} />
                     <span>The model changed outside this session.</span>
                     {status.canReload && (
-                        <button disabled={readonly || !!draft} onClick={() => setDialog('reload')}>
+                        <button disabled={readonly || pendingDraft} onClick={() => setDialog('reload')}>
                             Reload from disk…
                         </button>
                     )}
-                    <button disabled={readonly || !!draft} onClick={() => setDialog('overwrite')}>
+                    <button disabled={readonly || pendingDraft} onClick={() => setDialog('overwrite')}>
                         Keep session version…
                     </button>
                 </div>
@@ -800,15 +786,15 @@ function App() {
                 bottom={tab === 'Model' && checksOpen && <ModelChecks session={session} status={status}
                     model={model} capabilities={capabilities} pendingDraft={pendingDraft}
                     select={select} close={() => setChecksOpen(false)} />}
-                properties={propertiesAvailable ? handle => <Inspector dockHandle={handle}
+                properties={propertiesAvailable ? handle => <Inspector key={selected?.id} dockHandle={handle}
                     selected={selected}
                     focus={propertyFocus} onFocused={() => setPropertyFocus(undefined)}
                     detail={detail}
                     values={values}
                     edit={edit}
                     remove={() => {
-                        if (draft)
-                            setError('Apply or discard your draft before deleting this object.');
+                        if (pending.length)
+                            setError('Review your unapplied drafts in Changes before deleting an object.');
                         else {
                             setRemoveTarget(selected);
                             setDialog('delete');
@@ -825,7 +811,7 @@ function App() {
                     objects={model.objects}
                     selected={selected}
                     select={select}
-                    draftId={draft?.id}
+                    drafts={drafts}
                     onObjectAction={onObjectAction}
                     tableActions={tableActions}
                     onTableAction={onTableAction}
@@ -850,7 +836,7 @@ function App() {
                 )}
                 {tab === 'Model' && !bulk && (
                     <>
-                        <div className={'sheet model-sheet' + (column ? ' column-sheet' : '')}>
+                        <div key={selected?.id} className={'sheet model-sheet' + (column ? ' column-sheet' : '')}>
                             {selected ? (
                                 <>
                                     <div className="breadcrumb">
@@ -880,6 +866,8 @@ function App() {
                                         </div>
                                         <h1>{inspectingModel ? 'Properties' : selected.name}</h1>
                                     </div>
+                                    {conflict && draft && properties &&
+                                        <DraftConflicts draft={draft} live={properties} disabled={readonly} resolve={resolveField} />}
                                     {owner && detail && <ColumnMetadata detail={detail} values={values} />}
                                     {inspectingModel && <Inspector selected={selected} detail={detail} values={values}
                                         focus={propertyFocus} onFocused={() => setPropertyFocus(undefined)}
@@ -925,19 +913,19 @@ function App() {
                                                     <button
                                                         className="primary"
                                                         disabled={!canApply}
-                                                        onClick={() => void apply()}
+                                                        onClick={() => void apply([draft])}
                                                     >
                                                         <Check size={15} />
                                                         Apply edits
                                                     </button>
                                                     {measure && <button disabled={readonly || !values?.expression?.trim()}
                                                         title="Open a query-only measure definition without applying your edits"
-                                                        onClick={() => testMeasure(selected, values?.expression)}>
+                                                        onClick={() => testMeasure(selected)}>
                                                         <Play size={14} />Test draft
                                                     </button>}
                                                     <button
                                                         onClick={() => {
-                                                            setDraft(undefined);
+                                                            removeDrafts([draft]);
                                                             setRevision((v) => v + 1);
                                                         }}
                                                         disabled={busy}
@@ -950,7 +938,7 @@ function App() {
                                                 <button
                                                     className="primary"
                                                     disabled={readonly}
-                                                    onClick={() => testMeasure(selected, status?.dirty ? values?.expression : undefined)}
+                                                    onClick={() => testMeasure(selected)}
                                                 >
                                                     <Play size={14} />
                                                     Test measure
@@ -1047,11 +1035,14 @@ function App() {
                         steps={history}
                         events={events}
                         appliedDrafts={appliedDrafts}
-                        draft={draft}
+                        drafts={pending}
+                        conflicts={conflicts}
+                        canApplyAll={canApplyAll}
+                        applyAll={() => void apply(pending)}
+                        discard={item => { if (!busy && window.confirm('Discard the draft for ' + item.object.path + '?')) removeDrafts([item]); }}
                         canUndo={canUndo}
                         canRedo={canRedo}
                         canSave={canSave}
-                        onEdit={() => setTab('Model')}
                         undo={() => historyAction('session.undo')}
                         redo={() => historyAction('session.redo')}
                         save={save}
@@ -1089,7 +1080,7 @@ function App() {
                 <span className={pendingDraft || status?.dirty ? 'pending' : ''}>
                     <Circle size={7} fill="currentColor" />
                     {pendingDraft
-                        ? 'Unapplied draft'
+                        ? (pending.length > 1 ? pending.length + ' unapplied drafts' : 'Unapplied draft')
                         : status?.dirty
                           ? 'Unsaved changes'
                           : 'No pending changes'}

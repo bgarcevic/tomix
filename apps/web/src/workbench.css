@@ -63,3 +63,30 @@
 @media (max-width: 720px) {
     .topbar { height: auto; padding: 5px 8px; flex-wrap: wrap; }
 }
+
+.draft-review .title-row { gap: 12px; flex-wrap: wrap; }
+.draft-review article { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.draft-review .change-link { color: var(--teal); padding-left: 0; overflow-wrap: anywhere; }
+.draft-review .hint { margin: 8px 0 0; }
+.step-diff article + article { margin-top: 16px; }
+.draft-review :is(del, ins), .step-diff :is(del, ins) { max-height: 220px; overflow-y: auto; }
+.draft-conflicts {
+    border-left: 3px solid var(--gold);
+    background: var(--card);
+    margin-bottom: 18px;
+    padding: 14px;
+}
+.draft-conflicts article { margin: 14px 0; }
+.draft-conflicts h3 { font-size: 13px; }
+.compared-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px,100%), 1fr)); gap: 10px; margin: 8px 0; }
+.compared-fields small { color: var(--muted); }
+.compared-fields pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 180px;
+    overflow: auto;
+    padding: 8px;
+    background: var(--inset);
+    margin: 4px 0;
+}
+.conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; }

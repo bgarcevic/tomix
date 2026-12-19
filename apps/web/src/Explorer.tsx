@@ -75,7 +75,7 @@ export function Explorer({
     tableActions,
     onTableAction,
     onObjectAction,
-    draftId,
+    drafts,
     newObject,
     disabled,
     bulkIds,
@@ -88,7 +88,7 @@ export function Explorer({
     selected?: ModelObject;
     select(o: ModelObject): void;
     tableActions(table: ModelObject): TableActionAvailability;
-    draftId?: string;
+    drafts: ReadonlyMap<string, unknown>;
     onObjectAction(action: ObjectAction, object: ModelObject): void;
     onTableAction(action: TableAction, table: ModelObject): void;
     newObject(): void;
@@ -316,7 +316,7 @@ export function Explorer({
                 </span>
                 {types && o.dataType && <small className="field-type" aria-hidden="true">{o.dataType}</small>}
                 {o.isHidden && <EyeOff size={13} className="field-hidden" aria-hidden="true"><title>Hidden</title></EyeOff>}
-                {draftId === o.id && <i className="pending-dot" title="Unapplied draft" />}
+                {drafts.has(o.id) && <i className="pending-dot" aria-hidden="true" title="Unapplied draft" />}
             </button>
             {!isRoot && <button className="table-action-trigger" disabled={disabled} aria-label={actionsLabel} title={actionsLabel}
                 aria-haspopup="menu" aria-expanded={hasMenu} aria-controls={hasMenu ? 'explorer-table-actions' : undefined}
@@ -448,7 +448,7 @@ export function Explorer({
                     </>
                 )}
             </div>
-            {menu && menuObject && !disabled && <ExplorerMenu anchor={menu} object={menuObject}
+            {menu && menuObject && !disabled && <ExplorerMenu anchor={menu} object={menuObject} hasDraft={drafts.has(menuObject.id)}
                 available={menuObject.type === 'Table' ? tableActions(menuObject) : undefined}
                 query={!!insertReference} onObjectAction={onObjectAction} close={closeMenu} perform={onTableAction} />}
         </aside>
