@@ -1,10 +1,21 @@
-import type { QueryGrid } from './session';
+import type { QueryGrid, QueryRun } from './session';
 
 export function cellValue(value: unknown): string {
     return value == null ? 'null' : typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
 export type Sort = { column: number; direction: 'ascending' | 'descending' };
+// Each tab owns view preferences for its live result sets. Discarding an old
+// result also releases its settings, including any search text.
+export interface GridView {
+    filter: string;
+    sort?: Sort;
+    sizes: Record<number, number | undefined>;
+    page: number;
+    scroll: { top: number; left: number };
+}
+export type GridViews = WeakMap<QueryRun, GridView>;
+export const origin = () => ({ top: 0, left: 0 });
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 export function displayRows(grid: QueryGrid, search: string, sort?: Sort) {
@@ -29,6 +40,10 @@ function spreadsheetCell(value: unknown, csv: boolean) {
     if (typeof value === 'string' && /^(?:[\t\r\n]|\s*[=+@\-＝＋－＠])/.test(text)) text = "'" + text;
     if (/[\t\r\n"]/.test(text) || (csv && text.includes(','))) return '"' + text.replaceAll('"', '""') + '"';
     return text;
+}
+
+export function serializeSelection(rows: unknown[][]) {
+    return rows.map(row => row.map(value => spreadsheetCell(value, false)).join('\t')).join('\n');
 }
 
 export function serializeRows(grid: QueryGrid, rows: unknown[][], format: 'csv' | 'tsv') {

@@ -390,3 +390,20 @@ dialog:has(.profile-review) { width: 570px; }
 .query-timing .storage-time::before { background: var(--gold); }
 .query-timing dl { margin: 10px 0; display: flex; gap: 16px; flex-wrap: wrap; }
 .query-timing dd { margin: 3px 0 0; }
+.interactive-grid { scroll-padding: 30px 0 0 48px; }
+.interactive-grid td { user-select: none; cursor: cell; }
+.interactive-grid tr td[data-selected=true] { background: var(--selection); color: var(--selection-ink); }
+.selection-summary {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 5px 16px;
+    flex-wrap: wrap;
+    background: var(--inset);
+    color: var(--ink);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    padding: 6px 12px;
+}
+.selection-summary small { color: var(--muted); font-size: inherit; }

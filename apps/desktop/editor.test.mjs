@@ -2438,6 +2438,7 @@ test('open a DAX file, run the statement under the caret and export only filtere
       queries.push(request.params);
       const data = { ...target, columns: [{ name: 'City' }, { name: 'Orders' }],
         rows: [['DK, North', 12], ['Paris', null], ['=DK "South"', -3], ['DK East', 4]], durationMs: 16, truncated: true };
+      if (queries.length > 1) data.rows = Array.from({ length: 1000 }, (_, i) => ['City ' + (i + 1), i + 1]);
       socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { data, version: 0 } }));
     });
     host.onMessage(raw => {
@@ -2474,6 +2475,27 @@ test('open a DAX file, run the statement under the caret and export only filtere
   await button('Sort by Orders').click();
   const orders = () => grid.locator('tbody tr td:nth-of-type(2)').allTextContents();
   assert.deepEqual(await orders(), ['-3', '4', '12']);
+  await page.getByRole('tab', { name: 'Query 1' }).click();
+  await page.getByRole('tab', { name: 'Regions' }).click();
+  assert.equal(await grid.getByLabel('Filter results').inputValue(), 'DK');
+  assert.deepEqual(await orders(), ['-3', '4', '12']);
+  await grid.getByRole('cell', { name: '-3', exact: true }).click();
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowDown');
+  const summary = page.getByLabel('Grid selection');
+  assert.match(await summary.textContent(), /3 cells.*Sum 13/);
+  await page.keyboard.press('ControlOrMeta+c');
+  await grid.getByText('Selection copied').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.queryClipboard), '-3\n4\n12');
+  await page.keyboard.press('Shift+ArrowLeft');
+  assert.match(await summary.textContent(), /6 cells.*Sum 13/);
+  await page.keyboard.press('ControlOrMeta+Shift+c');
+  await grid.getByText('Selection copied with headers').waitFor();
+  const copied = await app.evaluate(() => globalThis.queryClipboard);
+  assert.ok(copied.startsWith('City\tOrders\n'));
+  assert.ok(copied.includes('"\'=DK ""South"""\t-3'));
+  await page.keyboard.press('Escape');
+  assert.equal(await summary.count(), 0);
   await button('Export CSV').click();
   await grid.getByText('Exported 3 rows').waitFor();
   assert.equal(await readFile(csv, 'utf8'), '\uFEFFCity,Orders\r\n"\'=DK ""South""",-3\r\nDK East,4\r\n"DK, North",12\r\n');
@@ -2485,11 +2507,39 @@ test('open a DAX file, run the statement under the caret and export only filtere
   const width = Number(await resize.getAttribute('aria-valuenow'));
   await resize.press('ArrowRight');
   assert.ok(Number(await resize.getAttribute('aria-valuenow')) > width);
+  await button('Model editor').click();
+  await button('Queries').click();
+  assert.ok(Number(await resize.getAttribute('aria-valuenow')) > width);
   const city = grid.getByRole('cell', { name: 'DK East' });
   await city.click();
   await city.press('ControlOrMeta+c');
   await grid.getByText('Cell copied').waitFor();
   assert.equal(await app.evaluate(() => globalThis.queryClipboard), 'DK East');
+  const from = await city.boundingBox();
+  const to = await grid.getByRole('cell', { name: '-3', exact: true }).boundingBox();
+  await page.mouse.move(from.x + 8, from.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 12, to.y + 12, { steps: 6 });
+  await page.mouse.up();
+  await summary.waitFor();
+  assert.equal(await grid.locator('td[data-selected]').count(), 4);
+  assert.match(await summary.textContent(), /4 cells.*Sum 1/);
+
+  await page.locator('.monaco-editor').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press('ControlOrMeta+Alt+Enter');
+  await button('Next results page').click();
+  const secondPage = grid.getByRole('cell', { name: 'City 251', exact: true });
+  await secondPage.click();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('ControlOrMeta+c');
+  await grid.getByText('Selection copied').waitFor();
+  const all = await app.evaluate(() => globalThis.queryClipboard);
+  assert.equal(all.split('\n').length, 1000);
+  assert.ok(all.startsWith('City 1\t1\n') && all.endsWith('City 1000\t1000'));
+  await page.getByRole('tab', { name: 'Query 1' }).click();
+  await page.getByRole('tab', { name: 'Regions' }).click();
+  await secondPage.waitFor();
   assert.equal(await page.getByRole('tab', { name: 'Query 1' }).count(), 1);
 });
 

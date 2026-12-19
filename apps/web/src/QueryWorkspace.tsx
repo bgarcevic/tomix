@@ -8,6 +8,7 @@ import { copyQuery, saveQueryAs } from './queryFiles';
 import { QueryBuilder } from './QueryBuilder';
 import type { QuerySpec } from './buildDax';
 import { QueryResults } from './QueryResults';
+import type { GridViews } from './queryData';
 import { ToolbarMenu } from './ToolbarMenu';
 import { ProfileReview, type ProfileRequest } from './QueryTiming';
 import type { CompletedQuery, LiveSession, ModelObject, QueryGrid, QueryRun, Status } from './session';
@@ -22,6 +23,7 @@ interface QueryTab {
     savedText: string;
     spec?: QuerySpec;
     maxRows: number;
+    gridViews: GridViews;
     lastRunText?: string;
     previousResults?: boolean;
     running?: { current: number; total: number; started: number };
@@ -32,7 +34,7 @@ interface QueryTab {
 }
 
 function createTab(id: number, text: string, name = `Query ${id}`): QueryTab {
-    return { id, name, document: new QueryDocument(), text, savedText: text, maxRows: 1000 };
+    return { id, name, document: new QueryDocument(), text, savedText: text, maxRows: 1000, gridViews: new WeakMap() };
 }
 
 export function useQueryTabs() {
@@ -365,7 +367,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                     </Panel>
                     {resultsOpen && <Separator className="panel-divider vertical" aria-label="Resize query results" />}
                     {resultsOpen && <Panel id="results" panelRef={resultPanel} className="query-results-container" minSize={hasOutput ? "135px" : "54px"}>
-                        <QueryResults runs={tabRuns} batch={active.batch} selectedId={active.resultId}
+                        <QueryResults key={active.id} views={active.gridViews} runs={tabRuns} batch={active.batch} selectedId={active.resultId}
                             target={target}
                             previous={active.previousResults}
                             edited={active.lastRunText !== undefined && active.text !== active.lastRunText}

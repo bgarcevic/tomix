@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { QueryGrid } from './session';
-import { cellValue, type Sort } from './queryData';
+import { cellValue, origin, type GridView } from './queryData';
+import { useGridSelection } from './gridSelection';
 
 const min = 58, max = 1200;
 function ColumnHandle({ name, width, change }: {
@@ -30,11 +31,12 @@ function ColumnHandle({ name, width, change }: {
         }} />;
 }
 
-export function ResultTable({ grid, rows, sort, onSort, onCopy }: {
-    grid: QueryGrid; rows: unknown[][]; sort?: Sort; onSort(sort?: Sort): void; onCopy(value: string): void;
+// Typing in the query editor should not re-render thousands of retained cells.
+export const ResultTable = memo(function ResultTable({ grid, rows, view, update, onCopy }: {
+    grid: QueryGrid; rows: unknown[][]; view: GridView;
+    update(patch: Partial<GridView>): void; onCopy(value: string, notice: string): void;
 }) {
-    const [sizes, setSizes] = useState<Record<number, number | undefined>>({});
-    const [page, setPage] = useState(0);
+    const { sort, sizes, page, scroll } = view;
     const scroller = useRef<HTMLDivElement>(null);
     // Keep wide tables responsive. Sorting, filtering and export use the full result.
     const pageSize = Math.max(25, Math.min(250, Math.floor(5000 / (grid.columns.length || 1))));
@@ -45,32 +47,16 @@ export function ResultTable({ grid, rows, sort, onSort, onCopy }: {
         return Math.min(400, Math.max(length * 8 + 24, name.length * 8 + 48));
     }), [grid]);
     const widths = natural.map((w, index) => sizes[index] ?? w);
-    const go = (n: number) => {
-        setPage(n);
-        if (scroller.current) scroller.current.scrollTop = 0;
-    };
+    const go = (page: number) => update({ page, scroll: origin() });
     useLayoutEffect(() => {
-        setPage(0);
-        if (scroller.current) scroller.current.scrollTop = 0;
-    }, [rows]);
-    function keyDown(event: KeyboardEvent<HTMLTableCellElement>, value: unknown) {
-        const key = event.key.toLowerCase();
-        if ((event.metaKey || event.ctrlKey) && key === 'c' && window.getSelection()?.isCollapsed !== false) {
-            event.preventDefault();
-            onCopy(value == null ? '' : cellValue(value));
-            return;
-        }
-        const td = event.currentTarget;
-        const row = td.parentElement as HTMLTableRowElement;
-        const next = key === 'arrowdown' ? row.nextElementSibling?.children[td.cellIndex] :
-            key === 'arrowup' ? row.previousElementSibling?.children[td.cellIndex] :
-            key === 'arrowleft' ? td.previousElementSibling :
-            key === 'arrowright' ? td.nextElementSibling : undefined;
-        if (next instanceof HTMLTableCellElement && next.tagName === 'TD') {
-            event.preventDefault();
-            next.focus();
-        }
-    }
+        const element = scroller.current!;
+        element.scrollTo(scroll.left, scroll.top);
+        return () => {
+            scroll.top = element.scrollTop;
+            scroll.left = element.scrollLeft;
+        };
+    }, [scroll]);
+    const selection = useGridSelection(grid, rows, start, onCopy);
     return <>
         <div className="results interactive-grid" ref={scroller}>
             <table style={{ width: 48 + widths.reduce((a, b) => a + b, 0) }}>
@@ -83,11 +69,10 @@ export function ResultTable({ grid, rows, sort, onSort, onCopy }: {
                         return <th key={i} scope="col" aria-sort={direction ?? 'none'}>
                             <button aria-label={'Sort by ' + name} title={name + ' · Sort ascending, descending or original'}
                                 onClick={() => {
-                                    go(0);
-                                    onSort(direction === 'descending' ? undefined :
-                                        { column: i, direction: direction === 'ascending' ? 'descending' : 'ascending' });
+                                    update({ page: 0, scroll: origin(), sort: direction === 'descending' ? undefined :
+                                        { column: i, direction: direction === 'ascending' ? 'descending' : 'ascending' } });
                                 }}><span>{name}</span><Icon size={13} /></button>
-                            <ColumnHandle name={name} width={widths[i]} change={value => setSizes({ ...sizes, [i]: value })} />
+                            <ColumnHandle name={name} width={widths[i]} change={value => update({ sizes: { ...sizes, [i]: value } })} />
                         </th>;
                     })}
                 </tr></thead>
@@ -97,15 +82,18 @@ export function ResultTable({ grid, rows, sort, onSort, onCopy }: {
                         {row.map((value, j) => {
                             const text = cellValue(value);
                             return <td key={j} title={text} data-type={value == null ? 'null' : typeof value}
-                                tabIndex={!i && !j ? 0 : -1} onKeyDown={event => keyDown(event, value)}>{text}</td>;
+                                tabIndex={!i && !j ? 0 : -1} data-selected={selection.selected(start + i, j) || undefined} {...selection.cellEvents}>{text}</td>;
                         })}
                     </tr>)}</tbody>
             </table>
         </div>
+        {selection.summary && <div className="selection-summary" aria-label="Grid selection" role="status">
+            <span>{selection.summary}</span><small>{navigator.platform.includes('Mac') ? '⇧⌘C' : 'Ctrl+Shift+C'} with headers</small>
+        </div>}
         {rows.length > pageSize && <div className="result-pages">
             <button disabled={start === 0} onClick={() => go(start / pageSize - 1)} aria-label="Previous results page"><ChevronLeft size={14} /></button>
             {start + 1}–{Math.min(rows.length, start + pageSize)} of {rows.length}
             <button disabled={start + pageSize >= rows.length} onClick={() => go(start / pageSize + 1)} aria-label="Next results page"><ChevronRight size={14} /></button>
         </div>}
     </>;
-}
+});
