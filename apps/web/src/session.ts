@@ -85,6 +85,7 @@ export interface QueryLogItem {
     durationMs?: number;
 }
 export interface Change {
+    id?: string;
     path: string;
     oldPath?: string;
     change: string;

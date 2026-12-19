@@ -854,19 +854,12 @@ th {
 .object-summary h2 {
     padding: 12px 0;
 }
-.object-summary button {
-    display: flex;
-    width: 100%;
-    border-width: 0 0 1px;
-    border-radius: 0;
-    padding: 9px 5px;
-    justify-content: flex-start;
-    background: transparent;
-    text-align: left;
-}
-.object-summary small {
-    margin-left: auto;
-    color: var(--muted);
+.change-detail .change-link {
+    padding: 2px;
+    color: var(--teal);
+    background: none;
+    border: 0;
+    overflow-wrap: anywhere;
 }
 .draft-review {
     padding: 12px;
@@ -1035,27 +1028,6 @@ dialog .banner {
 }
 .inspector-group[open] summary {
     margin-bottom: 12px;
-}
-.relationship-endpoints {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    flex-wrap: wrap;
-}
-.relationship-endpoints div {
-    flex: 1 1 150px;
-    padding: 16px;
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 8px;
-}
-.relationship-endpoints small {
-    display: block;
-    color: var(--muted);
-    margin-bottom: 6px;
-}
-.relationship-endpoints strong {
-    overflow-wrap: anywhere;
 }
 .workspace-source {
     overflow-wrap: anywhere;

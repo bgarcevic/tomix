@@ -42,7 +42,7 @@
 }
 .column-workspace small { font-size: 12px; color: var(--muted); font-weight: 450; letter-spacing: 0; }
 .column-relations { display: grid; gap: 15px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); }
-.column-workspace .column-relationship {
+.column-relations .column-relationship {
     background: transparent;
     display: flex;
     flex-direction: column;

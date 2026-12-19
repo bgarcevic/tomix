@@ -32,6 +32,8 @@ import { canRefresh, RefreshButton, RefreshReview, useDataRefresh } from './Data
 import { RefreshLog, RefreshLogButton } from './RefreshLog';
 import { canPreviewTable, TableData } from './TableData';
 import { QuickAccess, type Action, type QuickMode } from './QuickAccess';
+import { RelationshipDetail, RelationshipList } from './Relationships';
+import { TableContents } from './TableContents';
 import { ModelChecks } from './ModelChecks';
 import { WorkspaceMode } from './WorkspaceMode';
 import { DeployModel } from './DeployModel';
@@ -85,6 +87,8 @@ function App() {
     const themeLabel = `Switch to ${nextMode} mode`;
     const [tab, setTab] = useState<Tab>('Model');
     const [quick, setQuick] = useState<QuickMode>();
+    const [browseRelationships, setBrowseRelationships] = useState(false);
+    const hasRelationships = model.objects.some(o => o.type === 'Relationship');
     const [checksOpen, setChecksOpen] = useState(false);
     const canCheck = capabilities.includes('dax.check') || capabilities.includes('bpa.run');
     const [selection, setSelection] = useState<ModelObject>();
@@ -633,6 +637,7 @@ function App() {
         if (readonly) return items;
         if (canCheck) items.push({ label: checksOpen && tab === 'Model' ? 'Hide model checks' : 'Check model',
             detail: 'Validation and best practices', shortcut: mac ? '⇧⌘M' : 'Ctrl+Shift+M', execute: toggleChecks });
+        if (hasRelationships) items.push({ label: 'Browse relationships', execute: () => setBrowseRelationships(true) });
         if (model.root) items.push({ label: 'Model properties', execute: () => select(model.root!) });
         const table = selected?.type === 'Table' ? selected : homeTable;
         if (table) {
@@ -680,6 +685,9 @@ function App() {
                 <ToolbarMenu label="Model">
                     {model.root && <button role="menuitem" disabled={readonly} onClick={() => select(model.root!)}>
                         <ObjectIcon type="Model" />Properties
+                    </button>}
+                    {hasRelationships && <button role="menuitem" disabled={readonly} onClick={() => setBrowseRelationships(true)}>
+                        <ObjectIcon type="Relationship" />Relationships…
                     </button>}
                     {canCheck && <button role="menuitem" disabled={readonly} onClick={toggleChecks}
                         aria-keyshortcuts="Control+Shift+M Meta+Shift+M" title={navigator.platform.includes('Mac') ? '⇧⌘M' : 'Ctrl+Shift+M'}>
@@ -893,19 +901,9 @@ function App() {
                                             )}
                                         </div>
                                     )}
-                                    {selected.type === 'Relationship' && detail && (
-                                        <div className="relationship-endpoints">
-                                            <div>
-                                                <small>From column</small>
-                                                <strong>{String(detail.properties.fromColumn)}</strong>
-                                            </div>
-                                            <span aria-hidden="true">→</span>
-                                            <div>
-                                                <small>To column</small>
-                                                <strong>{String(detail.properties.toColumn)}</strong>
-                                            </div>
-                                        </div>
-                                    )}
+                                    {selected.type === 'Relationship' && detail &&
+                                        <RelationshipDetail selected={selected} values={values} detail={detail}
+                                            session={session} version={status?.version} objects={model.objects} select={select} />}
                                     {(draft || codeField || measure) && (
                                         <div className="action-row">
                                             {draft ? (
@@ -987,29 +985,15 @@ function App() {
                                             refresh={dataRefresh}
                                         />
                                     )}
-                                    {!owner && !measure && !codeField && !inspectingModel && selected.type !== 'Relationship' && (
-                                        <section className="object-summary">
-                                            <h2>
-                                                {selected.type === 'Table'
-                                                    ? 'Table contents'
-                                                    : 'Object details'}
-                                            </h2>
-                                            {selected.type === 'Table' ? (
-                                                model.objects
-                                                    .filter((o) => o.path.startsWith(selected.path + '/'))
-                                                    .map((o) => (
-                                                        <button key={o.id} onClick={() => select(o)}>
-                                                            <ObjectIcon type={o.type} />
-                                                            <span>{o.name}</span>
-                                                            <small>{o.type}</small>
-                                                            <ChevronRight size={14} />
-                                                        </button>
-                                                    ))
-                                            ) : (
+                                    {selected.type === 'Table' && <TableContents key={selected.id} session={session}
+                                        version={status?.version} objects={model.objects} table={selected} select={select} />}
+                                    {!owner && !measure && !codeField && !inspectingModel &&
+                                        !['Table', 'Relationship'].includes(selected.type) && (
+                                            <section className="object-summary">
+                                                <h2>Object details</h2>
                                                 <p>{selected.path}</p>
-                                            )}
-                                        </section>
-                                    )}
+                                            </section>
+                                        )}
                                 </>
                             ) : (
                                 <div className="empty-message">
@@ -1044,6 +1028,7 @@ function App() {
                 )}
                 {tab === 'Changes' && (
                     <Changes
+                        model={model} select={select}
                         status={status}
                         steps={history}
                         events={events}
@@ -1059,6 +1044,11 @@ function App() {
                     />
                 )}
             </WorkspacePanels>
+            {browseRelationships && <Modal title="Relationships" close={() => setBrowseRelationships(false)}>
+                <RelationshipList session={session} version={status?.version} objects={model.objects}
+                    select={object => { if (select(object)) setBrowseRelationships(false); }} />
+                <div className="dialog-actions"><button onClick={() => setBrowseRelationships(false)}>Close</button></div>
+            </Modal>}
             {quick && <QuickAccess initial={quick} objects={model.root ? [model.root, ...model.objects] : model.objects}
                 recentIds={trail.back} log={queryLog} actions={actions()} navigate={select} close={() => setQuick(undefined)}
                 openQuery={item => {

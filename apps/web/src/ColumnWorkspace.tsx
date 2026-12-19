@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState, type ComponentProps } from 'react';
-import { ArrowLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, EyeOff, LoaderCircle } from 'lucide-react';
+import { useMemo, useState, type ComponentProps } from 'react';
+import { ArrowUpRight, ChevronRight, EyeOff } from 'lucide-react';
+import { RelationshipRows } from './Relationships';
+import { useObject, type ReadProps, ReadStatus } from './modelRead';
 import { ObjectIcon } from './Explorer';
 import { bracketed } from './daxQueries';
 import { TableData } from './TableData';
 import type { Values } from './properties';
-import type { Dependencies, Detail, LiveSession, ModelObject, Reference } from './session';
+import type { Dependencies, Detail, ModelObject, Reference } from './session';
 import './column-workspace.css';
 
 type ColumnProps = Omit<ComponentProps<typeof TableData>, 'table' | 'column' | 'closePreview'> & {
@@ -17,38 +19,7 @@ type ColumnProps = Omit<ComponentProps<typeof TableData>, 'table' | 'column' | '
     error: string;
     select(object: ModelObject): void;
 };
-type Relationship = ModelObject & {
-    fromColumn: string;
-    toColumn: string;
-    fromCardinality: string;
-    toCardinality: string;
-    crossFilteringBehavior: string;
-    isActive: boolean;
-};
 type ColumnRow = ModelObject & { dataType: string; isHidden: boolean };
-type ReadProps = { session: LiveSession | null; version?: number };
-
-function useObject<T>({ session, version }: ReadProps, path: string, type?: string) {
-    const [result, setResult] = useState<{ data?: T; error?: string }>({});
-    useEffect(() => {
-        setResult({});
-        if (!session) return;
-        const request = new AbortController();
-        const signal = request.signal;
-        session.call<T>('object.get', { path, type }, { signal }).then(data => {
-            if (!signal.aborted) setResult({ data });
-        }).catch(reason => {
-            if (!signal.aborted) setResult({ error: reason instanceof Error ? reason.message : String(reason) });
-        });
-        return () => request.abort();
-    }, [session, version, path, type]);
-    return result;
-}
-
-function ReadStatus({ error }: { error?: string }) {
-    return error ? <p className="hint" role="alert">{error}</p> :
-        <span className="column-loading" role="status"><LoaderCircle size={14} />Loading…</span>;
-}
 
 export function ColumnMetadata({ detail, values }: Pick<ColumnProps, 'detail' | 'values'>) {
     const dataType = values?.dataType ?? String(detail?.properties.dataType ?? '');
@@ -59,49 +30,6 @@ export function ColumnMetadata({ detail, values }: Pick<ColumnProps, 'detail' | 
         {format && <span className="mono">{format}</span>}
         <span>{hidden && <EyeOff size={13} />}{hidden ? 'Hidden' : 'Visible'}</span>
     </div>;
-}
-
-function Endpoint({ label, selected }: { label: string; selected: string }) {
-    const start = label.indexOf('[');
-    return <span className="column-endpoint" aria-current={label === selected || undefined}>
-        {start > 0 && <small>{label.slice(0, start)}</small>}
-        <strong>{start > 0 ? label.slice(start + 1, -1) : label}</strong>
-    </span>;
-}
-
-function RelationshipRows({ references, selected, select, ...read }: ReadProps & {
-    references: Reference[];
-    selected: string;
-    select(object: ModelObject): void;
-}) {
-    // One listing covers both ends of a date dimension even with hundreds of relationships.
-    const { data, error } = useObject<Relationship[]>(read, 'Relationships');
-    if (!data) return <ReadStatus error={error} />;
-    const byPath = new Map(data.map(row => [row.path, row]));
-    return <div className="column-relations">{references.map(ref => {
-        const row = byPath.get(ref.path);
-        if (!row) return <p key={ref.path} className="hint">{ref.objectName} · Details unavailable</p>;
-        const both = row.crossFilteringBehavior === 'BothDirections';
-        const automatic = row.crossFilteringBehavior === 'Automatic';
-        const Direction = both ? ArrowLeftRight : ArrowLeft;
-        return <button key={row.path} className="column-relationship" onClick={() => select(row)}
-            aria-label={'Open relationship ' + row.name}>
-            <span className="column-link">
-                <Endpoint label={row.fromColumn} selected={selected} />
-                <span className={'column-direction' + (row.isActive ? '' : ' inactive')} aria-hidden="true">
-                    <b>{row.fromCardinality === 'Many' ? '∗' : '1'}</b>
-                    {automatic ? <span>Auto</span> : <Direction size={17} />}
-                    <b>{row.toCardinality === 'Many' ? '∗' : '1'}</b>
-                </span>
-                <Endpoint label={row.toColumn} selected={selected} />
-            </span>
-            <span className="column-caption">
-                {row.isActive ? 'Active' : 'Inactive'} · {row.fromCardinality} to {row.toCardinality.toLowerCase()} · {' '}
-                {both ? 'Both directions' : automatic ? 'Automatic' : 'Single direction'}
-                <ArrowUpRight size={14} />
-            </span>
-        </button>;
-    })}</div>;
 }
 
 function ExpressionPreview({ object, column, ...read }: ReadProps & { object: ModelObject; column: ModelObject }) {

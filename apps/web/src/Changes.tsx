@@ -1,6 +1,6 @@
 import { Check, History, Redo2, Save, Undo2 } from 'lucide-react';
 import { changedKeys, propertyLabel, type Draft } from './properties';
-import type { Change, HistoryStep, Status } from './session';
+import type { Change, HistoryStep, Status, Snapshot, ModelObject } from './session';
 
 function PropertyDiff({ draft }: { draft: Draft }) {
     return (
@@ -18,6 +18,8 @@ function PropertyDiff({ draft }: { draft: Draft }) {
 
 export function Changes({
     status,
+    model,
+    select,
     steps,
     events,
     appliedDrafts,
@@ -31,6 +33,8 @@ export function Changes({
     save,
 }: {
     status?: Status;
+    model: Snapshot;
+    select(object: ModelObject): void;
     steps: HistoryStep[];
     appliedDrafts: Record<string, Draft>;
     events: Record<string, Change[]>;
@@ -43,6 +47,13 @@ export function Changes({
     redo(): void;
     save(): void;
 }) {
+    const byId = new Map(model.objects.map(o => [o.id, o]));
+    if (model.root) byId.set(model.root.id, model.root);
+    function inspect(change: Change) {
+        const object = change.id && byId.get(change.id);
+        return object ? <button className="change-link" onClick={() => select(object)}
+            aria-label={'Inspect ' + object.path} title={object.path}>{change.path}</button> : change.path;
+    }
     const modifier = navigator.platform.includes('Mac') ? '⌘' : 'Ctrl+';
     const saveLabel = status?.workspace
         ? draft ? 'Apply, save and sync' : 'Save and sync'
@@ -87,7 +98,7 @@ export function Changes({
                                     {events[step.transaction]?.map((c, i) => (
                                         <div key={i} className="change-detail">
                                             {c.change} {c.oldPath ? `${c.oldPath} → ` : ''}
-                                            {c.path}
+                                            {inspect(c)}
                                             {c.properties?.length ? ` · ${c.properties.join(', ')}` : ''}
                                         </div>
                                     ))}
