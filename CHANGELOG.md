@@ -24,6 +24,10 @@ and the API surface that major versions protect.
   the objects. **Relationships** shows endpoints and active state. **Storage
   metrics** uses the new read-only `model.metrics` request to inspect the saved
   server model or workspace mirror with the VertiPaq analyzer.
+- In **Run options**, choose a row limit per tab or run a single statement
+  with server timings. The optional `query.profile` request checks the selected
+  server or mirror before tracing. Older results stay labeled after an edit or
+  failed run.
 - The desktop query builder generates editable DAX from columns, measures and
   filters. Open a `.dax` file, run the statement under the cursor, search the
   session's query history, and sort or export filtered results to CSV.

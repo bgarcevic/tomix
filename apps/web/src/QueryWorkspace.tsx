@@ -1,13 +1,15 @@
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels';
 import type { PanelSettings } from './panelPreferences';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { AlignLeft, ListVideo, Copy, Database, ListPlus, FileCode2, FileDown, History, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
+import { AlignLeft, Check, Timer, ListVideo, Copy, Database, ListPlus, FileCode2, FileDown, History, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
 import { Editor, QueryDocument } from './Editor';
 import { queryStatements, statementAt, type QueryStatement } from './queryScript';
 import { copyQuery, saveQueryAs } from './queryFiles';
 import { QueryBuilder } from './QueryBuilder';
 import type { QuerySpec } from './buildDax';
 import { QueryResults } from './QueryResults';
+import { ToolbarMenu } from './ToolbarMenu';
+import { ProfileReview, type ProfileRequest } from './QueryTiming';
 import type { CompletedQuery, LiveSession, ModelObject, QueryGrid, QueryRun, Status } from './session';
 import type { Appearance } from './useAppearance';
 import './query-workspace.css';
@@ -19,6 +21,9 @@ interface QueryTab {
     text: string;
     savedText: string;
     spec?: QuerySpec;
+    maxRows: number;
+    lastRunText?: string;
+    previousResults?: boolean;
     running?: { current: number; total: number; started: number };
     batch?: QueryRun[];
     resultId?: number;
@@ -27,7 +32,7 @@ interface QueryTab {
 }
 
 function createTab(id: number, text: string, name = `Query ${id}`): QueryTab {
-    return { id, name, document: new QueryDocument(), text, savedText: text };
+    return { id, name, document: new QueryDocument(), text, savedText: text, maxRows: 1000 };
 }
 
 export function useQueryTabs() {
@@ -80,24 +85,29 @@ export function useQueryTabs() {
     }
 
     async function run(statements: QueryStatement[], session: LiveSession, workspace: Status['workspace'], guardWorkspace: boolean,
-        record: (completed: CompletedQuery, tabId: number) => QueryRun) {
-        const { id } = active;
+        record: (completed: CompletedQuery, tabId: number) => QueryRun, profile?: ProfileRequest) {
+        const { id, maxRows } = active;
         if (requests.current.has(id) || !statements.length) return;
         const request = new AbortController();
         requests.current.set(id, request);
         const total = statements.length;
         const started = Date.now();
         const completed: QueryRun[] = [];
-        update(id, { error: undefined, notice: undefined });
+        update(id, { error: undefined, notice: undefined, previousResults: !!active.batch?.length });
         try {
             for (const { text } of statements) {
                 update(id, { running: { current: completed.length + 1, total, started } });
-                const result = await session.call<QueryGrid>('query.run', {
-                    query: text, maxRows: 1000, ...(guardWorkspace ? { expectedWorkspace: workspace ?? null } : {}),
-                }, { signal: request.signal });
-                completed.push(record({ client: 'you', query: text, result }, id));
+                const params = profile ? { expectedTarget: profile.target } : guardWorkspace ? { expectedWorkspace: workspace ?? null } : {};
+                const { data: result, diagnostics } = await session.readVersioned<QueryGrid>(
+                    profile ? 'query.profile' : 'query.run', { query: text, maxRows, ...params }, { signal: request.signal });
+                const warning = diagnostics?.find(d => d.code === 'TOMIX_QUERY_TRACE_UNAVAILABLE');
+                const timingWarning = profile && !result.timings
+                    ? warning?.message.replace(/^--trace could not capture server timings:\s*/i, '') || 'The server did not return a timing breakdown.'
+                    : undefined;
+                completed.push(record({ client: 'you', query: text, result, timingWarning }, id));
                 // A batch can outlive the ten most recent entries in shared history.
-                update(id, { batch: [...completed], ...(completed.length === 1 ? { resultId: undefined } : {}) });
+                update(id, { batch: [...completed], previousResults: false, lastRunText: active.text,
+                    ...(completed.length === 1 ? { resultId: undefined } : {}) });
             }
         } catch (reason) {
             const label = total > 1 ? `Query ${completed.length + 1} of ${total}` : 'Query';
@@ -148,6 +158,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
     const { resultsOpen, resultsHeight } = panelSettings.panels;
     const { active, tabs, select, update } = workspace;
     const [renaming, setRenaming] = useState<number>();
+    const [profile, setProfile] = useState<ProfileRequest>();
     const [hasSelection, setHasSelection] = useState(false);
     const mac = navigator.platform.includes('Mac');
     const remote = status?.canReload === false || !!status?.workspace;
@@ -171,23 +182,34 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
         : !remote ? 'Enable workspace mode or open a remote connection to run queries.'
         : !capabilities.includes('query.run') ? 'This session host does not support DAX queries.' : undefined;
 
-    function run(mode: 'selection' | 'all' | 'current') {
+    function reviewProfile() {
+        if (!canRun || !target) return;
+        const selection = active.document.selectedText();
+        const parts = selection == null ? [statementAt(statements, active.document.cursorOffset())] : queryStatements(selection);
+        if (parts.length !== 1 || !parts[0]) {
+            update(active.id, { notice: 'Select one statement to collect server timings.' });
+            return;
+        }
+        setProfile({ statement: parts[0], target });
+    }
+
+    function run(mode: 'selection' | 'all' | 'current', reviewed?: ProfileRequest) {
         if (!canRun || !session) return;
         const selection = mode === 'selection' ? active.document.selectedText() : undefined;
         const current = mode === 'current' && statementAt(statements, active.document.cursorOffset());
-        const queries = current ? [current] : selection == null ? statements : queryStatements(selection);
+        const queries = reviewed ? [reviewed.statement] : current ? [current] : selection == null ? statements : queryStatements(selection);
         if (!queries.length) {
             update(active.id, { notice: 'Select a query to run.', error: undefined });
             return;
         }
         if (!resultsOpen) panelSettings.change({ resultsOpen: true });
-        void workspace.run(queries, session, status?.workspace, capabilities.includes('workspace.configure'), record);
+        void workspace.run(queries, session, status?.workspace, capabilities.includes('workspace.configure'), record, reviewed);
     }
 
     useEffect(() => {
         function keydown(event: globalThis.KeyboardEvent) {
             if (event.defaultPrevented || event.isComposing || !(mac ? event.metaKey : event.ctrlKey) ||
-                document.querySelector('dialog[open]')) return;
+                document.querySelector('dialog[open], :popover-open')) return;
             const source = event.target instanceof Element ? event.target : null;
             if (source?.closest('.monaco-editor, input, textarea, select, [contenteditable=true]')) return;
             const key = event.key.toLowerCase();
@@ -237,6 +259,9 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
     }
 
     return <section className="query-workspace" aria-label="DAX query workspace">
+        {profile && <ProfileReview request={profile}
+            changed={!canRun || target?.server !== profile.target.server || target?.database !== profile.target.database}
+            close={() => setProfile(undefined)} run={() => { setProfile(undefined); run('current', profile); }} />}
         {workspace.building && <QueryBuilder objects={objects} initial={active.spec}
             close={() => workspace.setBuilding(false)} open={(text, spec) => {
                 workspace.setBuilding(false);
@@ -284,11 +309,23 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                     {active.running ? <button onClick={workspace.cancel} aria-label="Cancel query"><Square size={13} />Cancel query <Elapsed started={active.running.started} />
                         {active.running.total > 1 && <span role="status">{active.running.current} of {active.running.total}</span>}
                     </button>
-                        : <button className="primary" disabled={!canRun} onClick={event => run(event.shiftKey ? 'all' : 'selection')}
+                        : <div className="run-controls"><button className="primary" disabled={!canRun} onClick={event => run(event.shiftKey ? 'all' : 'selection')}
                             aria-label={runLabel === 'Run' ? 'Run query' : runLabel}
                             aria-keyshortcuts={mac ? 'Meta+Enter' : 'Control+Enter'}
                             title={`Run selection or script (${mac ? '⌘' : 'Ctrl+'}Enter) · Run all (${mac ? '⇧⌘' : 'Ctrl+Shift+'}Enter) · Separate queries with ;`}>
-                            <Play size={14} />{runLabel}<kbd>{mac ? '⌘↵' : 'Ctrl+↵'}</kbd></button>}
+                            <Play size={14} />{runLabel}<kbd>{mac ? '⌘↵' : 'Ctrl+↵'}</kbd></button>
+                            <ToolbarMenu compact label="Run options">
+                                {capabilities.includes('query.profile') && <button role="menuitem" disabled={!canRun || !target}
+                                    onClick={reviewProfile}><Timer size={15}/>Run with server timings…</button>}
+                                <div className="row-limit-label">Row limit for this tab</div>
+                                {[100, 500, 1000, 5000].map(maxRows =>
+                                    <button key={maxRows} role="menuitem" onClick={() => update(active.id, { maxRows })}
+                                        aria-description={active.maxRows === maxRows ? 'Current limit' : undefined}>
+                                        <Check size={14} aria-hidden="true" visibility={active.maxRows === maxRows ? 'visible' : 'hidden'}/>
+                                        {maxRows.toLocaleString()} rows
+                                    </button>)}
+                            </ToolbarMenu>
+                        </div>}
                     {!active.running && statements.length > 1 && <button aria-label="Run current statement" disabled={!canRun}
                         aria-keyshortcuts={mac ? 'Meta+Alt+Enter' : 'Control+Alt+Enter'}
                         title={mac ? 'Run current statement (⌥⌘Enter)' : 'Run current statement (Ctrl+Alt+Enter)'}
@@ -308,6 +345,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                         <strong>{status ? connectionLabel : 'Connection'}</strong>
                         {location && <span>{location}</span>}
                         {hint && <span>{hint}</span>}
+                        {active.maxRows !== 1000 && <span>Limit {active.maxRows.toLocaleString()} rows</span>}
                     </div>
                 </div>
             </header>
@@ -323,11 +361,14 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                         <Editor key={active.id} mode={mode} session={session} capabilities={capabilities} objects={objects}
                             queryMode label="DAX query" document={active.document} value={active.text} onRun={run}
                             onReveal={onReveal} onSelectionChange={setHasSelection}
-                            onChange={text => update(active.id, { text, notice: undefined })} />
+                            onChange={text => update(active.id, { text, notice: undefined, error: undefined })} />
                     </Panel>
                     {resultsOpen && <Separator className="panel-divider vertical" aria-label="Resize query results" />}
                     {resultsOpen && <Panel id="results" panelRef={resultPanel} className="query-results-container" minSize={hasOutput ? "135px" : "54px"}>
                         <QueryResults runs={tabRuns} batch={active.batch} selectedId={active.resultId}
+                            target={target}
+                            previous={active.previousResults}
+                            edited={active.lastRunText !== undefined && active.text !== active.lastRunText}
                             openQuery={query => workspace.add(query)}
                             onSelect={resultId => update(active.id, { resultId })} running={!!active.running} />
                     </Panel>}

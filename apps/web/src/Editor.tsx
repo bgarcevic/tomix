@@ -173,7 +173,7 @@ function addModelNavigation(instance: monaco.editor.IStandaloneCodeEditor, query
             const { object, start, end } = match;
             const metadata = [object.type, object.dataType, object.isHidden && 'Hidden'].filter(Boolean).join(' · ');
             // Model names are data. Keep them out of links and Markdown commands.
-            const path = object.path.replace(/[^\p{L}\p{N} ]/gu, '\\// A query tab keeps its model');
+            const path = object.path.replace(/[^\p{L}\p{N} ]/gu, char => '\\' + char);
             return {
                 range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
                 contents: [{ value: '**' + path + '**  \n' + metadata, isTrusted: false },

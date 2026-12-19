@@ -90,3 +90,11 @@
     margin: 4px 0;
 }
 .conflict-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inspector:not(.model-properties) { container-type: inline-size; }
+@container (max-width: 205px) {
+    .explorer .search, .inspector .property-search { padding-inline: 5px; gap: 5px; }
+    .explorer .search input, .inspector .property-search input { font-size: 12px; }
+    .inspector .property-search kbd { display: none; }
+    .inspector .property-search { margin-inline: 8px; }
+    .explorer .search:has([aria-label="Clear search"]) > svg { display: none; }
+}

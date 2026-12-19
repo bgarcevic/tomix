@@ -289,6 +289,7 @@ Clients should branch on `data.code`, not on `message`.
 | `dax.vocabulary` | request | List DAX keywords and built-in function names for completion. |
 | `dax.check` | request | Check the model's DAX and references. |
 | `query.run` | request | Run a DAX or DMV query against the connected server or workspace mirror. |
+| `query.profile` | request | Run a query once with aggregate server timings on the reviewed target. |
 | `data.refresh` | request | Process a table on the reviewed server model or workspace mirror. |
 | `model.metrics` | request | Read VertiPaq storage statistics for the reviewed primary server or workspace mirror. |
 | `model.refresh` | request | Process the entire saved model on the reviewed primary server or workspace mirror. |
@@ -1592,6 +1593,47 @@ returned (default 1,000). `truncated` reports whether there were more rows. Quer
 }
 ```
 
+#### `query.profile`
+
+Use this opt-in action for one query on the saved primary server or workspace
+mirror. Show the user the statement and destination before requesting a trace.
+Pass the `dataTarget` from `session.status` as `expectedTarget`. A changed
+destination requires another review. The host requests one run, keeps the
+server cache intact and collects aggregate timings only.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "profile-1", "method": "query.profile",
+  "params": {
+    "query": "EVALUATE ROW(\"Result\", 1)", "maxRows": 1000,
+    "expectedTarget": { "server": "localhost:53001", "database": "Sales" }
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "profile-1",
+  "result": { "data": {
+    "server": "localhost:53001", "database": "Sales",
+    "columns": [{ "name": "[Result]", "type": "int64" }],
+    "rows": [[1]], "rowCount": 1, "truncated": false, "durationMs": 24,
+    "timings": {
+      "totalMs": 21, "totalCpuMs": 18, "formulaEngineMs": 12,
+      "storageEngineMs": 9, "storageEngineCpuMs": 6,
+      "storageEngineQueryCount": 3, "storageEngineCacheHits": 1
+    }
+  }, "diagnostics": [], "version": 12 }
+}
+```
+
+`durationMs` is client elapsed time. The server's formula engine time is an
+estimate based on total time minus storage engine time, floored at zero.
+Parallel storage scans can overlap. If the server cannot provide timings,
+the grid can still be available with a `TOMIX_QUERY_TRACE_UNAVAILABLE`
+diagnostic. Inspect `capabilities.methods` before offering profiling. Ordinary
+`query.run` requests always run without a trace.
+
 #### `model.metrics`
 
 Reads the saved engine's VertiPaq statistics with the same analyzer as
@@ -1826,7 +1868,7 @@ the change. Fetch changed object values with `object.get` at the event's version
 
 #### `query.completed`
 
-After a successful `query.run`, each other client that subscribed with `capabilities.queryResults`
+After a successful `query.run` or `query.profile`, each other client that subscribed with `capabilities.queryResults`
 receives the originating `client` ID, the `query` text and a `result` with the same fields as
 `query.run` response data. The preview contains up to 1,000 rows. Its `rowCount` is the number
 of rows shown, and `truncated` indicates additional rows. The caller receives the requested

@@ -2789,3 +2789,84 @@ test('the explorer tests a background measure draft and keeps it available for e
   await button('Discard draft').click();
   await page.getByText('No pending changes').waitFor();
 });
+
+test('run options cap rows per tab, time one statement on demand and flag results from an earlier run', async t => {
+  const { page } = await openSample(t, 'qa-fixture');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const option = name => page.getByRole('menuitem', { name, exact: true });
+  await page.getByLabel('Name', { exact: true }).waitFor();
+  const target = { server: 'localhost:53001', database: 'Sample retail' };
+  const queries = [];
+  let profiles = 0;
+  await page.routeWebSocket(url => url.pathname === '/ws', socket => {
+    const host = socket.connectToServer();
+    const statuses = new Set();
+    socket.onMessage(raw => {
+      const request = JSON.parse(String(raw));
+      if (request.method === 'session.status') statuses.add(request.id);
+      if (request.method !== 'query.profile' && request.method !== 'query.run') return host.send(raw);
+      queries.push(request);
+      const envelope = { jsonrpc: '2.0', id: request.id };
+      if (request.params.query === 'EVALUATE Missing') {
+        socket.send(JSON.stringify({ ...envelope, error: { code: -32000, message: 'Unknown table' } }));
+        return;
+      }
+      const data = { ...target, columns: [{ name: '[Result]' }], rows: [[queries.length]], durationMs: 141, truncated: false };
+      const diagnostics = [];
+      if (request.method === 'query.profile') {
+        if (++profiles === 1) data.timings = { totalMs: 98, totalCpuMs: 63, formulaEngineMs: 31, storageEngineMs: 67,
+          storageEngineCpuMs: 52, storageEngineQueryCount: 6, storageEngineCacheHits: 2 };
+        else diagnostics.push({ code: 'TOMIX_QUERY_TRACE_UNAVAILABLE', message: '--trace could not capture server timings: Trace permission denied.' });
+      }
+      socket.send(JSON.stringify({ ...envelope, result: { data, diagnostics, version: 0 } }));
+    });
+    host.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (statuses.delete(message.id)) Object.assign(message.result.data, { dataTarget: target, workspace: target });
+      socket.send(JSON.stringify(message));
+    });
+  });
+  await page.reload();
+  await button('Queries').click();
+  await replaceEditorText(page, page, 'EVALUATE Sales;\nEVALUATE Customer');
+  await button('Run options').click();
+  await option('100 rows').click();
+  const time = async () => {
+    await button('Run options').click();
+    await option('Run with server timings…').click();
+    const dialog = page.getByRole('dialog', { name: 'Run with server timings?' });
+    await dialog.getByText('localhost:53001 / Sample retail').waitFor();
+    assert.equal(await dialog.locator('pre').textContent(), 'EVALUATE Customer');
+    return dialog;
+  };
+  const review = await time();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(queries.length, 0);
+  await time();
+  await button('Run with timings').click();
+  const timings = page.getByRole('region', { name: 'Server timings' });
+  await timings.getByText('98 ms', { exact: true }).waitFor();
+  assert.deepEqual(queries[0].params, { query: 'EVALUATE Customer', maxRows: 100, expectedTarget: target });
+  assert.equal(queries[0].method, 'query.profile');
+  await timings.getByText('31 ms', { exact: true }).waitFor();
+  await timings.getByText('67 ms', { exact: true }).waitFor();
+  await time();
+  await button('Run with timings').click();
+  await page.getByText(/Trace permission denied/).waitFor();
+  await page.getByRole('cell', { name: '2', exact: true }).waitFor();
+  await replaceEditorText(page, page, 'EVALUATE Missing');
+  await page.getByText('Query edited since run', { exact: true }).waitFor();
+  await button('Run query').click();
+  await page.getByText('Unknown table', { exact: true }).waitFor();
+  await page.getByText('Previous results', { exact: true }).waitFor();
+  await page.getByRole('cell', { name: '2', exact: true }).waitFor();
+  assert.equal(queries[2].method, 'query.run');
+  assert.equal(queries[2].params.maxRows, 100);
+  await button('New query').click();
+  await replaceEditorText(page, page, 'EVALUATE {3}');
+  await button('Run query').click();
+  await page.getByRole('cell', { name: '4', exact: true }).waitFor();
+  assert.equal(queries[3].method, 'query.run');
+  assert.equal(queries[3].params.maxRows, 1000);
+  assert.equal(await timings.count(), 0);
+});

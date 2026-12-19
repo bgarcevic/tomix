@@ -57,6 +57,15 @@ export interface Dependencies {
     upstream: Reference[];
     downstream: Reference[];
 }
+export interface QueryTimings {
+    totalMs: number;
+    totalCpuMs: number;
+    formulaEngineMs: number;
+    storageEngineMs: number;
+    storageEngineCpuMs: number;
+    storageEngineQueryCount: number;
+    storageEngineCacheHits: number;
+}
 export interface QueryGrid {
     server: string;
     database: string;
@@ -64,8 +73,10 @@ export interface QueryGrid {
     rows: unknown[][];
     truncated: boolean;
     durationMs?: number;
+    timings?: QueryTimings;
 }
 export interface CompletedQuery {
+    timingWarning?: string;
     client: string;
     query: string;
     result: QueryGrid;
@@ -102,7 +113,7 @@ interface Init {
 }
 interface Reply<T> {
     data: T;
-    diagnostics?: { message: string }[];
+    diagnostics?: { code?: string; message: string }[];
     version: number;
 }
 export interface RefreshProgress {

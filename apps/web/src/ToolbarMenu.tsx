@@ -19,18 +19,19 @@ export function moveMenuFocus(event: KeyboardEvent<HTMLElement>) {
     items[next].focus();
 }
 
-export function ToolbarMenu({ label, children }: { label: string; children: ReactNode }) {
+export function ToolbarMenu({ label, children, compact }: { label: string; children: ReactNode; compact?: boolean }) {
     const id = useId();
     const menu = useRef<HTMLDivElement>(null);
     return <div className="toolbar-menu">
-        <button id={id} className="menu-trigger" popoverTarget={id + '-menu'} aria-haspopup="menu"
+        <button id={id} className="menu-trigger" aria-label={compact ? label : undefined} title={compact ? label : undefined}
+            popoverTarget={id + '-menu'} aria-haspopup="menu"
             onKeyDown={event => {
                 if (event.key === 'ArrowDown') {
                     event.preventDefault();
                     menu.current?.showPopover();
                 }
             }}>
-            {label}<ChevronDown size={13} aria-hidden="true" />
+            {!compact && label}<ChevronDown size={13} aria-hidden="true" />
         </button>
         <div ref={menu} id={id + '-menu'} className="toolbar-menu-popup" popover="auto"
             role="menu" aria-labelledby={id} tabIndex={-1}

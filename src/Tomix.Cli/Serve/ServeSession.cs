@@ -51,7 +51,7 @@ internal sealed partial class ServeSession : IProtocolMethods
         "session.open", "session.close", "session.status", "session.save", "session.snapshot", "session.history",
         "session.undo", "session.redo", "session.reload", "transaction.begin", "transaction.commit", "transaction.rollback",
         "model.summary", "model.tree", "object.get", "object.find", "deps.get", "object.add", "object.set",
-        "object.remove", "object.move", "model.replace", "bpa.run", "bpa.fix", "dax.format", "dax.check", "query.run", "command.run",
+        "object.remove", "object.move", "model.replace", "bpa.run", "bpa.fix", "dax.format", "dax.check", "query.run", "query.profile", "command.run",
         "workspace.configure", "workspace.deploy", "workspace.list", "workspace.models", "workspace.parameters", "expression.diagnose", "dax.vocabulary", "data.refresh", "model.refresh",
         "deploy.preview", "deploy.apply", "deploy.discard", "deploy.parameters"
     ];
@@ -126,8 +126,8 @@ internal sealed partial class ServeSession : IProtocolMethods
             return await DeploymentParametersAsync(scope, method, parameters, cancellationToken);
         if (method == "model.metrics" && _host.Opener.Metrics is { } metrics)
             return await StorageMetricsAsync(scope, parameters, metrics, cancellationToken);
-        if (method == "query.run")
-            return await QueryAsync(scope, parameters, cancellationToken);
+        if (method is "query.run" or "query.profile")
+            return await QueryAsync(scope, method, parameters, cancellationToken);
         if (method is "data.refresh" or "model.refresh")
             return await RefreshDataAsync(scope, method, parameters, cancellationToken);
         if (method is "workspace.configure" or "workspace.deploy" or "deploy.preview" or "deploy.apply" || (method == "session.save" && parameters.ContainsKey("expectedWorkspace")))
@@ -204,6 +204,8 @@ internal sealed partial class ServeSession : IProtocolMethods
             await AddObjectMetadataAsync(scope, result["data"], editable, cancellationToken);
         if (method == "session.status" && result["data"] is JsonObject status)
         {
+            if (scope.Model.IsRemote)
+                status["model"] = DisplayEndpoint(scope.Model.Value);
             var mirror = _host.Opener.WorkspaceMirror(scope.Model);
             if (mirror is not null)
                 status["workspace"] = WorkspaceTarget(mirror);
@@ -257,8 +259,16 @@ internal sealed partial class ServeSession : IProtocolMethods
         return _scope;
     }
 
+    // Older clients display these labels verbatim. Keep connection options private
+    // to the host, including when a provider returns its full connection string.
+    private static string DisplayEndpoint(string value)
+    {
+        var endpoint = ModelReference.DataSourceOf(value);
+        return ModelReference.IsConnectionString(endpoint) ? "XMLA server" : endpoint;
+    }
+
     private static JsonObject WorkspaceTarget(ModelReference mirror)
-        => new() { ["server"] = ModelReference.DataSourceOf(mirror.Value), ["database"] = mirror.Database };
+        => new() { ["server"] = DisplayEndpoint(mirror.Value), ["database"] = mirror.Database };
 
     private static async Task<ModelReference?> DataTargetAsync(SessionScope scope, ModelReference? mirror, CancellationToken cancellationToken)
     {
@@ -579,32 +589,47 @@ internal sealed partial class ServeSession : IProtocolMethods
         return response;
     }
 
-    private async Task<JsonNode> QueryAsync(SessionScope scope, JsonObject parameters, CancellationToken cancellationToken)
+    private async Task<JsonNode> QueryAsync(SessionScope scope, string method, JsonObject parameters, CancellationToken cancellationToken)
     {
         var mirror = _host.Opener.WorkspaceMirror(scope.Model);
-        if (parameters.Remove("expectedWorkspace", out var expected))
-            CheckWorkspace(expected, mirror);
-        Only(parameters, "query.run", "query", "maxRows", "progressToken");
-        var query = Text(parameters, "query") ?? throw ProtocolException.InvalidParams("query.run needs 'query'.");
+        var profile = method == "query.profile";
+        if (profile)
+        {
+            Only(parameters, method, "query", "maxRows", "progressToken", "expectedTarget");
+            if (parameters["expectedTarget"] is not JsonObject expected)
+                throw ProtocolException.InvalidParams("query.profile needs the reviewed 'expectedTarget'.");
+            var target = await DataTargetAsync(scope, mirror, cancellationToken);
+            if (target is null || !JsonNode.DeepEquals(expected, WorkspaceTarget(target)))
+                throw ProtocolException.Tomix("TOMIX_CONFIRMATION_REQUIRED", "The model destination changed.",
+                    "Review the server and database before requesting timings again.", 1);
+        }
+        else
+        {
+            if (parameters.Remove("expectedWorkspace", out var expected))
+                CheckWorkspace(expected, mirror);
+            Only(parameters, method, "query", "maxRows", "progressToken");
+        }
+        var query = Text(parameters, "query") ?? throw ProtocolException.InvalidParams($"{method} needs 'query'.");
         var maxRows = 1000;
         if (parameters.ContainsKey("maxRows") &&
             (parameters["maxRows"] is not JsonValue value || !value.TryGetValue(out maxRows) || maxRows < 1))
             throw ProtocolException.InvalidParams("'maxRows' must be a positive integer.");
 
-        scope.Source.Options = new LiveLeaseOptions(_client, "query.run");
+        scope.Source.Options = new LiveLeaseOptions(_client, method);
         var result = !scope.Model.IsRemote && mirror is not null
             ? await _host.Opener.Queries.HandleAsync(new QueryModelRequest(
-                mirror.Value, null, mirror.Database, null, query, null, maxRows, NoValidate: false), null, cancellationToken)
-            : await QueryModelHandler.HandleSessionAsync(scope.Source, scope.Model, query, maxRows, cancellationToken);
+                mirror.Value, null, mirror.Database, null, query, null, maxRows, NoValidate: false, Trace: profile), null, cancellationToken)
+            : await QueryModelHandler.HandleSessionAsync(scope.Source, scope.Model, query, maxRows, profile, cancellationToken);
         if (!result.Success || result.Data is null)
         {
             var diagnostic = result.Diagnostics.First();
             throw ProtocolException.Tomix(diagnostic.Code, diagnostic.Message, diagnostic.Hint, result.ExitCode);
         }
 
-        var envelope = JsonNode.Parse(JsonOutput.Serialize(new CommandEnvelope<QueryModelResult>(result.Data, result.Diagnostics)))!.AsObject();
+        var grid = result.Data with { Server = DisplayEndpoint(result.Data.Server) };
+        var envelope = JsonNode.Parse(JsonOutput.Serialize(new CommandEnvelope<QueryModelResult>(grid, result.Diagnostics)))!.AsObject();
         envelope["version"] = scope.Session.Version;
-        _host.AnnounceQuery(this, query, result.Data);
+        _host.AnnounceQuery(this, query, grid);
         return envelope;
     }
 
@@ -715,6 +740,9 @@ internal sealed partial class ServeSession : IProtocolMethods
         var scope = _scope!;
         scope.Source.Options = new LiveLeaseOptions(_client, method);
         var envelope = await RunJsonAsync(_root!, method, arguments, _host.Log, cancellationToken);
+        if (method == "session.save" && envelope["data"]?["savedTo"] is JsonValue savedTo &&
+            savedTo.TryGetValue<string>(out var path) && ModelReference.IsConnectionString(path))
+            envelope["data"]!["savedTo"] = DisplayEndpoint(path);
         envelope["version"] = scope.Session.Version;
         return envelope;
     }
@@ -834,7 +862,7 @@ internal sealed partial class ServeSession : IProtocolMethods
             _host.Broadcast("session.saved", new JsonObject
             {
                 ["version"] = session.Version,
-                ["savedTo"] = session.Reference.Value,
+                ["savedTo"] = DisplayEndpoint(session.Reference.Value),
                 ["persistence"] = "file"
             });
 
@@ -1078,7 +1106,7 @@ internal sealed partial class ServeSession : IProtocolMethods
         var status = _handler!.Status().Data!;
         return new JsonObject
         {
-            ["model"] = status.Model,
+            ["model"] = DisplayEndpoint(status.Model),
             ["source"] = status.Source,
             ["state"] = JsonSerializer.SerializeToNode(status.State, ProtocolJsonContext.Default.SessionState),
             ["dirty"] = status.Dirty,

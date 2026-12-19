@@ -155,6 +155,7 @@ function App() {
     const previousObject = resolveVisit(trail.back);
     const nextObject = resolveVisit(trail.forward);
     const modelName =
+        (status?.canReload === false && (status.database || status.dataTarget?.database || model.name)) ||
         leaf(status?.model?.replace(/[\\/]definition[\\/]?$/i, '')).replace(/\.SemanticModel$/i, '') ||
         model.name ||
         'Model';
@@ -703,7 +704,7 @@ function App() {
                     aria-label="Quick access" aria-keyshortcuts="Control+P Meta+P" onClick={() => setQuick('Objects')}>
                     <Search size={16} />
                 </button>
-                <span className="model-title" title={status?.model}>
+                <span className="model-title" title={status?.canReload === false ? modelName : status?.model}>
                     {modelName}
                 </span>
                 <nav aria-label="Workspace">

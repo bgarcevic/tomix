@@ -26,6 +26,7 @@ bpa.fix
 dax.format
 dax.check
 query.run
+query.profile
 command.run
 workspace.configure
 workspace.deploy

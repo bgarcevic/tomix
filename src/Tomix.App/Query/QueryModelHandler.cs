@@ -62,8 +62,12 @@ public sealed class QueryModelHandler
     /// XMLA evaluates the saved definition. A dirty session's draft metadata cannot validate that version.</summary>
     public static Task<TomixResult<QueryModelResult>> HandleSessionAsync(
         IModelSessionSource source, ModelReference target, string query, int maxRows, CancellationToken cancellationToken)
+        => HandleSessionAsync(source, target, query, maxRows, trace: false, cancellationToken);
+
+    public static Task<TomixResult<QueryModelResult>> HandleSessionAsync(
+        IModelSessionSource source, ModelReference target, string query, int maxRows, bool trace, CancellationToken cancellationToken)
     {
-        var request = new QueryModelRequest(null, null, null, null, query, null, maxRows, NoValidate: false);
+        var request = new QueryModelRequest(null, null, null, null, query, null, maxRows, NoValidate: false, Trace: trace);
         if (Validate(request) is { } invalid)
             return Task.FromResult(invalid);
         if (!target.IsRemote)

@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { Copy, Download, Layers3, Search, SquareArrowOutUpRight } from 'lucide-react';
 import { copyQuery, exportCsv } from './queryFiles';
 import { ResultTable } from './ResultTable';
+import { TimingSummary } from './QueryTiming';
 import { cellValue, displayRows, serializeRows, type Sort } from './queryData';
-import type { QueryGrid, QueryRun } from './session';
+import type { DataTarget, QueryGrid, QueryRun } from './session';
 
 export function ResultGrid({ grid }: { grid: QueryGrid }) {
     return (
@@ -22,7 +23,8 @@ export function ResultGrid({ grid }: { grid: QueryGrid }) {
     );
 }
 
-function ResultView({ run, children, openQuery }: {
+function ResultView({ run, children, openQuery, status }: {
+    status?: string;
     run: QueryRun;
     children: React.ReactNode;
     openQuery(query: string): void;
@@ -72,11 +74,14 @@ function ResultView({ run, children, openQuery }: {
         </div>
         <div className="query-result-meta">
             <strong>Run by {run.client}</strong>
+            {status && <span className="old-results" role="status">{status}</span>}
             <span>{[grid.server, grid.database].filter(Boolean).join(' / ')}</span>
-            {grid.durationMs != null && <span>{grid.durationMs} ms</span>}
+            {grid.durationMs != null && <span>{grid.timings && 'Client '}{grid.durationMs} ms</span>}
             {feedback && <span role="status">{feedback}</span>}
             {children}
         </div>
+        {grid.timings && <TimingSummary timings={grid.timings} />}
+        {run.timingWarning && <p className="timing-unavailable" role="status">Server timings unavailable. {run.timingWarning}</p>}
         <details className="executed-query">
             <summary>Executed query</summary>
             <button onClick={() => openQuery(run.query)}><SquareArrowOutUpRight size={13} />Open in new tab</button>
@@ -88,7 +93,10 @@ function ResultView({ run, children, openQuery }: {
     </>;
 }
 
-export function QueryResults({ runs, batch = [], selectedId, onSelect, running, openQuery }: {
+export function QueryResults({ runs, batch = [], selectedId, onSelect, running, openQuery, edited, previous, target }: {
+    target?: DataTarget;
+    previous?: boolean;
+    edited?: boolean;
     runs: QueryRun[];
     batch?: QueryRun[];
     selectedId?: number;
@@ -101,6 +109,11 @@ export function QueryResults({ runs, batch = [], selectedId, onSelect, running, 
     const showHistory = batch.length ? history.some(entry => entry !== batch[0]) : history.length > 1;
     const selected = history.find(entry => entry.id === selectedId);
     const run = selected ?? batch.find(entry => entry.id === selectedId) ?? batch[0] ?? runs[0];
+    const fromTab = batch.includes(run);
+    const changedTarget = run && target && run.result.database && (target.database !== run.result.database ||
+        (run.result.server && run.result.server !== target.server));
+    const status = changedTarget ? 'Different connection' : fromTab && previous ? 'Previous results' :
+        fromTab && edited ? 'Query edited since run' : selected && !fromTab ? 'From history' : undefined;
     return (
         <section className="query-results-pane" aria-label="Query results">
             {multiple && <div className="batch-results" role="group" aria-label="Script results">
@@ -110,7 +123,7 @@ export function QueryResults({ runs, batch = [], selectedId, onSelect, running, 
                 ))}
             </div>}
             {run ? (
-                <ResultView key={run.id} run={run} openQuery={openQuery}>
+                <ResultView key={run.id} run={run} status={status} openQuery={openQuery}>
                     {showHistory && (
                         <select aria-label="Recent query results" value={selected?.id ?? ''}
                             onChange={event => onSelect(Number(event.target.value) || undefined)}>

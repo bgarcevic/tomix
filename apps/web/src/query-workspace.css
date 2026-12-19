@@ -357,3 +357,36 @@
 .result-pages button { padding: 3px; }
 .query-results-pane { overflow: auto; }
 .query-results-pane .batch-results { flex-shrink: 0; }
+
+.run-controls { display: flex; align-items: stretch; }
+.run-controls .primary { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.query-actions .run-controls button.menu-trigger {
+    color: var(--on-gold);
+    background: var(--gold);
+    border-radius: 0 6px 6px 0;
+    border-left: 1px solid color-mix(in srgb, var(--on-gold) 25%, transparent);
+    height: 100%;
+    padding-inline: 5px;
+}
+.query-actions .run-controls:has(.primary:disabled) .menu-trigger { color: var(--muted); background: var(--card); }
+.query-actions .run-controls .menu-trigger:hover:enabled { color: var(--on-gold); background: var(--gold-hover); }
+.run-controls .toolbar-menu-popup { width: 220px; position-try-fallbacks: flip-inline; }
+.run-controls .toolbar-menu-popup button { padding: 7px 10px; font-size: 13px; }
+.run-controls .toolbar-menu-popup button:focus-visible { color: var(--selection-ink); background: var(--selection); }
+.row-limit-label { padding: 9px 10px 5px; font-size: 11px; color: var(--muted); }
+button + .row-limit-label { margin-top: 4px; border-top: 1px solid var(--line); }
+.profile-review { margin-block: 14px; padding: 10px; background: var(--inset); border-radius: 6px; overflow-wrap: anywhere; }
+.profile-review pre { max-height: 26vh; margin-bottom: 0; white-space: pre-wrap; overflow: auto; }
+dialog:has(.profile-review) { width: 570px; }
+.query-result-meta .old-results, .timing-unavailable { color: var(--warning-ink); font-weight: 550; }
+.query-timing, .timing-unavailable { margin: 8px 14px 0; font-size: 12px; }
+.query-timing { padding: 6px 10px; background: var(--inset); color: var(--muted); border-radius: 5px; }
+.query-timing summary { cursor: pointer; }
+.query-timing summary span { display: inline-flex; gap: 5px; align-items: center; vertical-align: middle; margin-right: 14px; }
+.query-timing summary strong, .query-timing dd { color: var(--ink); font-variant-numeric: tabular-nums; }
+.query-timing .engine-ratio { height: 7px; width: clamp(50px, 8vw, 130px); border-radius: 3px; overflow: hidden; background: var(--gold); }
+.engine-ratio i { height: 100%; background: var(--teal); }
+.query-timing :is(.formula-time, .storage-time)::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--teal); }
+.query-timing .storage-time::before { background: var(--gold); }
+.query-timing dl { margin: 10px 0; display: flex; gap: 16px; flex-wrap: wrap; }
+.query-timing dd { margin: 3px 0 0; }

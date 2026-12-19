@@ -774,6 +774,65 @@ public sealed class SharedSessionTests
         Assert.Equal((int?)before["undoSteps"], (int?)after["undoSteps"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task QueryProfile_RequiresTheReviewedTarget_AndDoesNotAffectOrdinaryQueries(bool primary)
+    {
+        const string endpoint = "localhost:53001";
+        var target = ModelReference.Remote(primary ? $"Data Source={endpoint};Application Name=private-client" : endpoint, "Sandbox");
+        var provider = new MirrorProvider();
+        await using var shared = await Shared.StartAsync(remote: provider, decorate: primary
+            ? local => new TestLiveSession(local, target, new MirrorSession(target, 1, provider))
+            : null);
+        await using var editor = await shared.ConnectAsync("editor");
+        if (!primary)
+            shared.Host.Opener.SetWorkspaceMirror(new ModelReference(shared.ModelPath), target);
+        var status = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        var reviewed = status["dataTarget"]!.DeepClone();
+        Assert.Equal(endpoint, (string?)reviewed["server"]);
+        Assert.DoesNotContain("private-client", status.ToJsonString());
+        var query = new JsonObject { ["query"] = "EVALUATE {1}", ["maxRows"] = 50 };
+        var missing = await editor.RequestAsync("query.profile", query.DeepClone().AsObject());
+        Assert.Equal(-32602, (int?)missing["error"]?["code"]);
+        var profile = query.DeepClone().AsObject();
+        profile["expectedTarget"] = reviewed.DeepClone();
+        profile["expectedTarget"]!["database"] = "Different";
+        var changed = await editor.RequestAsync("query.profile", profile.DeepClone().AsObject());
+        Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)changed["error"]?["data"]?["code"]);
+        profile["expectedTarget"] = reviewed;
+        var extra = profile.DeepClone().AsObject();
+        extra["clearCache"] = true;
+        var invalid = await editor.RequestAsync("query.profile", extra);
+        Assert.Equal(-32602, (int?)invalid["error"]?["code"]);
+        Assert.Null(provider.LastQuery);
+
+        var measured = await editor.RequestAsync("query.profile", profile.DeepClone().AsObject());
+        var data = measured["result"]!["data"]!;
+        Assert.Equal(endpoint, (string?)data["server"]);
+        Assert.Equal(21L, (long?)data["timings"]?["totalMs"]);
+        Assert.Equal(3, (int?)data["timings"]?["storageEngineQueryCount"]);
+        Assert.Equal(1, (int?)data["rowCount"]);
+        Assert.True(provider.LastQuery!.Trace);
+        Assert.False(provider.LastQuery.ClearCache);
+        Assert.Equal(1, provider.LastQuery.Runs);
+        Assert.Equal(50, provider.LastQuery.MaxRows);
+        Assert.False(provider.RawTraceRequested);
+
+        provider.TraceError = "No trace permission";
+        var denied = await editor.RequestAsync("query.profile", profile);
+        Assert.Equal("TOMIX_QUERY_TRACE_UNAVAILABLE", (string?)denied["result"]?["diagnostics"]?[0]?["code"]);
+        Assert.Equal(1, (int?)denied["result"]?["data"]?["rowCount"]);
+        Assert.Null(denied["result"]?["data"]?["timings"]);
+        var normal = await editor.RequestAsync("query.run", query);
+        Assert.Null(normal["result"]?["data"]?["timings"]);
+        Assert.Equal(endpoint, (string?)normal["result"]?["data"]?["server"]);
+        Assert.False(provider.LastQuery.Trace);
+        var after = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.Equal((long?)status["version"], (long?)after["version"]);
+        Assert.Equal((int?)status["undoSteps"], (int?)after["undoSteps"]);
+    }
+
     private sealed class RecordingAnalyzer : IVertipaqAnalyzer
     {
         public ModelReference? Target { get; private set; }
@@ -1010,6 +1069,9 @@ public sealed class SharedSessionTests
 
     private sealed class MirrorProvider(int rowCount = 1) : IModelProvider
     {
+        public ModelQueryRequest? LastQuery { get; set; }
+        public string? TraceError { get; set; }
+        public bool RawTraceRequested { get; set; }
         public List<ModelRefreshRequest> Refreshes { get; } = [];
         public bool MissingDatabase { get; init; }
         public Func<IProgress<RefreshProgress>?, CancellationToken, Task>? DuringRefresh { get; init; }
@@ -1039,9 +1101,14 @@ public sealed class SharedSessionTests
         public Task<ModelSnapshot> GetSnapshotAsync(CancellationToken cancellationToken) => Task.FromResult(new ModelSnapshot("Sandbox", 1600, []));
         public Task<ModelQueryResult> ExecuteQueryAsync(ModelQueryRequest request, TextWriter? traceWriter, CancellationToken cancellationToken)
         {
+            provider.LastQuery = request;
+            provider.RawTraceRequested = traceWriter is not null;
             var count = Math.Min(rowCount, request.MaxRows ?? rowCount);
             return Task.FromResult(new ModelQueryResult(target.Value, target.Database!, [new QueryColumn("value", "int64")],
-                [.. Enumerable.Range(1, count).Select(i => (IReadOnlyList<object?>)[(long)i])], count < rowCount, 1));
+                [.. Enumerable.Range(1, count).Select(i => (IReadOnlyList<object?>)[(long)i])], count < rowCount, 1,
+                Runs: request.Trace && provider.TraceError is null
+                    ? [new QueryRun(1, false, 24, new QueryTimings(21, 18, 12, 9, 6, 3, 1))] : null,
+                TraceError: request.Trace ? provider.TraceError : null));
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -1339,7 +1406,7 @@ public sealed class SharedSessionTests
     }
 
     /// <summary>Wraps the real sample session, optionally exposing the test server's refresh capability.</summary>
-    private sealed class TestLiveSession(ILiveModelSession inner, ModelReference? target = null, IModelSession? refreshView = null) : ILiveModelSession
+    private sealed class TestLiveSession(ILiveModelSession inner, ModelReference? target = null, IModelSession? serverView = null) : ILiveModelSession
     {
         public bool SourceUnavailable { get; set; }
         public ModelReference Reference => target ?? inner.Reference;
@@ -1368,7 +1435,8 @@ public sealed class SharedSessionTests
         public async Task<ILiveSessionLease> LeaseAsync(LiveLeaseOptions options, CancellationToken cancellationToken)
         {
             var lease = await inner.LeaseAsync(options, cancellationToken);
-            return refreshView is not null && options.Label is "data.refresh" or "model.refresh" ? new RefreshLease(lease, refreshView) : lease;
+            return serverView is not null && options.Label is "data.refresh" or "model.refresh" or "query.run" or "query.profile"
+                ? new ServerLease(lease, serverView) : lease;
         }
         public Task<ILiveSessionLease> BeginTransactionAsync(LiveLeaseOptions options, CancellationToken cancellationToken) => inner.BeginTransactionAsync(options, cancellationToken);
         public Task<ModelChangeBatch?> UndoAsync(string? client, CancellationToken cancellationToken) => inner.UndoAsync(client, cancellationToken);
@@ -1380,7 +1448,7 @@ public sealed class SharedSessionTests
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
-    private sealed class RefreshLease(ILiveSessionLease inner, IModelSession view) : ILiveSessionLease
+    private sealed class ServerLease(ILiveSessionLease inner, IModelSession view) : ILiveSessionLease
     {
         public IModelSession Session => view;
         public string Transaction => inner.Transaction;
