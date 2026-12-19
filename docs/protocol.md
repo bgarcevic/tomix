@@ -521,6 +521,11 @@ identifies the model at path `.`. Pass its ID to `object.get` with
 after connecting, and again whenever it sees a gap in `model.changed`
 versions.
 
+Pass `{ "includeMetadata": true }` to include `isHidden` on each entry in
+`objects` and `displayFolder` and `dataType` where available. This lets a client
+group and filter the explorer in a single request. Older hosts may omit these
+fields. Fetch expressions and other details on demand with `object.get`.
+
 ```json
 { "jsonrpc": "2.0", "id": 6, "method": "session.snapshot" }
 ```

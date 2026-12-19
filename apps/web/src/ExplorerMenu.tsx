@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
-import { Calculator, Hash, RefreshCw, SquareTerminal, Table2 } from 'lucide-react';
-import { previewLimit } from './daxQueries';
+import { Calculator, Copy, Hash, PencilLine, RefreshCw, SlidersHorizontal, SquareTerminal, Table2, TextCursorInput } from 'lucide-react';
+import { canInsertReference, previewLimit } from './daxQueries';
 import type { ModelObject } from './session';
 import { moveMenuFocus } from './ToolbarMenu';
 import './explorer-menu.css';
@@ -16,18 +16,22 @@ const actions = [
 export type TableAction = (typeof actions)[number]['key'];
 export type TableActionAvailability = Record<TableAction, boolean>;
 
-export interface TableMenuAnchor {
-    tableId: string;
+export type ObjectAction = 'properties' | 'rename' | 'copyPath' | 'copyReference' | 'insert' | 'test' | 'values';
+
+export interface MenuAnchor {
+    id: string;
     opener: HTMLButtonElement;
     x: number;
     y: number;
     above: number;
 }
 
-export function ExplorerTableMenu({ anchor, table, available, close, perform }: {
-    anchor: TableMenuAnchor;
-    table: ModelObject;
-    available: TableActionAvailability;
+export function ExplorerMenu({ anchor, object, available, close, perform, onObjectAction, query }: {
+    anchor: MenuAnchor;
+    object: ModelObject;
+    query: boolean;
+    onObjectAction(action: ObjectAction, object: ModelObject): void;
+    available?: TableActionAvailability;
     close(): void;
     perform(action: TableAction, table: ModelObject): void;
 }) {
@@ -75,16 +79,31 @@ export function ExplorerTableMenu({ anchor, table, available, close, perform }: 
         moveMenuFocus(event);
     }
 
+    function item(action: ObjectAction, label: string, Icon: typeof Copy) {
+        return <button type="button" role="menuitem" onClick={() => {
+            dismiss();
+            onObjectAction(action, object);
+        }}><Icon size={15} aria-hidden="true" />{label}</button>;
+    }
+    const reference = canInsertReference(object);
     return <div id="explorer-table-actions" ref={ref} className="explorer-table-menu" popover="manual"
-        role="menu" aria-label={`Actions for ${table.name}`} tabIndex={-1} onKeyDown={keyDown}
+        role="menu" aria-label={`Actions for ${object.path}`} tabIndex={-1} onKeyDown={keyDown}
         onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget) &&
                 !(event.relatedTarget instanceof Element && event.relatedTarget.matches('[aria-controls="explorer-table-actions"]'))) close();
         }}>
-        {actions.map(({ key, label, Icon }) =>
+        {available && actions.map(({ key, label, Icon }) =>
             <button type="button" key={key} role="menuitem" disabled={!available[key]} onClick={() => {
                 dismiss();
-                perform(key, table);
+                perform(key, object);
             }}><Icon size={15} aria-hidden="true" />{label}</button>)}
+        {object.type === 'Measure' && item('test', 'Test measure in DAX', SquareTerminal)}
+        {(object.type === 'Column' || object.type === 'CalculatedColumn') && item('values', 'Preview distinct values in DAX', SquareTerminal)}
+        {query && reference && item('insert', 'Insert in query', TextCursorInput)}
+        {reference && item('copyReference', 'Copy DAX reference', Copy)}
+        {item('copyPath', 'Copy object path', Copy)}
+        <hr />
+        {item('properties', 'Show properties', SlidersHorizontal)}
+        {reference && item('rename', 'Rename…', PencilLine)}
     </div>;
 }

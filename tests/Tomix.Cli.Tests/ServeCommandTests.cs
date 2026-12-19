@@ -253,6 +253,28 @@ public sealed class ServeCommandTests
     }
 
     [Fact]
+    public void Snapshot_ExplorerMetadataIsOptInAndReflectsSessionEdits()
+    {
+        using var model = SampleModel.CopyToTemp("qa-fixture");
+        var run = ServeModel(model.Path, Initialize(),
+            Request(2, "session.snapshot"),
+            Request(3, "session.snapshot", new JsonObject { ["includeMetadata"] = true }),
+            Request(4, "object.set", new JsonObject { ["path"] = "Customer/InternalCode", ["set"] = new JsonObject { ["isHidden"] = false } }),
+            Request(5, "session.snapshot", new JsonObject { ["includeMetadata"] = true }));
+
+        JsonNode ObjectAt(int request, string path) => run.Result(request)["data"]!["objects"]!.AsArray()
+            .Single(item => (string?)item!["path"] == path)!;
+        Assert.Null(ObjectAt(2, "Customer/InternalCode")["isHidden"]);
+        Assert.Null(ObjectAt(2, "Sales/Sales vs Target")["displayFolder"]);
+        Assert.True((bool?)ObjectAt(3, "Customer/InternalCode")["isHidden"]);
+        Assert.Equal("String", (string?)ObjectAt(3, "Customer/InternalCode")["dataType"]);
+        Assert.Equal(@"QA\Targets", (string?)ObjectAt(3, "Sales/Sales vs Target")["displayFolder"]);
+        Assert.Null(ObjectAt(3, "Sales/Sales vs Target")["expression"]);
+        Assert.Null(ObjectAt(3, "Sales/Sales")["properties"]);
+        Assert.False((bool?)ObjectAt(5, "Customer/InternalCode")["isHidden"]);
+    }
+
+    [Fact]
     public void Snapshot_ListsEveryObjectWithItsId()
     {
         using var model = SampleModel.CopyToTemp();

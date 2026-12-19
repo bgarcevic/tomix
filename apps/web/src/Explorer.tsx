@@ -1,3 +1,4 @@
+import { displayPaths, displayTree, searchObjects, type DisplayGroup } from './modelSearch';
 import { tablePath } from './session';
 import { daxDragType, canInsertReference } from './daxQueries';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -6,7 +7,10 @@ import {
     ChevronDown,
     ChevronRight,
     Columns3,
+    EyeOff,
     FileCode2,
+    ListFilter,
+    ChevronsDownUp,
     FolderClosed,
     GitFork,
     ListTree,
@@ -18,8 +22,8 @@ import {
     X,
 } from 'lucide-react';
 import type { ModelObject } from './session';
-import { ExplorerTableMenu, type TableAction, type TableActionAvailability, type TableMenuAnchor } from './ExplorerTableMenu';
-export type { TableAction } from './ExplorerTableMenu';
+import { ExplorerMenu, type TableAction, type TableActionAvailability, type MenuAnchor, type ObjectAction } from './ExplorerMenu';
+export type { TableAction } from './ExplorerMenu';
 
 const modelGroup: Record<string, string> = {
     Relationship: 'Relationships',
@@ -70,6 +74,8 @@ export function Explorer({
     select,
     tableActions,
     onTableAction,
+    onObjectAction,
+    draftId,
     newObject,
     disabled,
     bulkIds,
@@ -82,6 +88,8 @@ export function Explorer({
     selected?: ModelObject;
     select(o: ModelObject): void;
     tableActions(table: ModelObject): TableActionAvailability;
+    draftId?: string;
+    onObjectAction(action: ObjectAction, object: ModelObject): void;
     onTableAction(action: TableAction, table: ModelObject): void;
     newObject(): void;
     disabled: boolean;
@@ -90,18 +98,26 @@ export function Explorer({
     insertReference?(o: ModelObject): void;
 }) {
     const [search, setSearch] = useState('');
+    const [type, setType] = useState('');
+    const [visibility, setVisibility] = useState('');
+    const [folders, setFolders] = useState(false);
+    const [types, setTypes] = useState(false);
+    const [limit, setLimit] = useState(200);
+    const tree = useRef<HTMLDivElement>(null);
     const [open, setOpen] = useState<Set<string>>(new Set());
-    const [menu, setMenu] = useState<TableMenuAnchor | null>(null);
+    const [menu, setMenu] = useState<MenuAnchor | null>(null);
     const closeMenu = useCallback(() => setMenu(null), []);
     const input = useRef<HTMLInputElement>(null);
     const tables = useMemo(
         () => objects.filter((n) => n.type === 'Table').sort((a, b) => a.name.localeCompare(b.name)),
         [objects],
     );
-    const menuTable = menu && tables.find(table => table.id === menu.tableId);
+    const menuObject = menu && objects.find(item => item.id === menu.id);
+    const metadata = objects.some(o => o.isHidden !== undefined);
+    const typeLabels = useMemo(() => new Map(objects.map(o => [o.type, modelGroup[o.type] ?? tableGroup[o.type] ?? (o.type === 'Table' ? 'Tables' : o.type)])), [objects]);
     useEffect(() => {
-        if (menu && (!menu.opener.isConnected || !menuTable || disabled)) closeMenu();
-    }, [menu, menuTable, search, disabled, closeMenu]);
+        if (menu && (!menu.opener.isConnected || !menuObject || disabled)) closeMenu();
+    }, [menu, menuObject, search, disabled, closeMenu]);
     const groups = useMemo(() => {
         const children = new Map<string, Map<string, ModelObject[]>>(
             tables.map((table) => [table.path, new Map()]),
@@ -128,10 +144,27 @@ export function Explorer({
         const table = tablePath(selected.path);
         const children = tableGroup[selected.type] || selected.type;
         const ancestors = category ? [`model:${category}`] : [table, `${table}/${children}`];
+        if (folders && !category) {
+            for (const path of displayPaths(selected)) {
+                let key = ancestors[1];
+                for (const name of path) {
+                    key += '/' + name;
+                    ancestors.push(key);
+                }
+            }
+        }
         setOpen((old) => new Set([...old, ...ancestors]));
-    }, [selected?.id, selected?.path]);
+        // Navigation from a dependency, a check or history should reveal the target
+        // even if the previous selection was made from a different filtered list.
+        if (filtering && !matches.slice(0, limit).some(item => item.id === selected.id)) resetFilters();
+        const frame = requestAnimationFrame(() => {
+            tree.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [selected?.id, selected?.path, selected?.displayFolder, folders]);
     useEffect(() => {
         const key = (event: KeyboardEvent) => {
+            if (document.querySelector('dialog[open]')) return;
             if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
                 event.preventDefault();
                 input.current?.focus();
@@ -147,14 +180,63 @@ export function Explorer({
             if (!next.delete(id)) next.add(id);
             return next;
         });
-    const needle = search.toLocaleLowerCase().trim();
-    const matches = needle
-        ? objects.filter(
-              (o) =>
-                  o.path.toLocaleLowerCase().includes(needle) || o.name.toLocaleLowerCase().includes(needle),
-          )
-        : [];
-    if (root && needle && 'model properties'.includes(needle)) matches.unshift(root);
+    const filtering = !!(search.trim() || type || visibility);
+    const matches = useMemo(() => {
+        if (!filtering) return [];
+        const filtered = objects.filter(o =>
+            (!type || typeLabels.get(o.type) === type) && (!visibility || o.isHidden === (visibility === 'hidden')));
+        if (root && !type && !visibility) filtered.unshift(root);
+        return searchObjects(filtered, search);
+    }, [objects, root, filtering, type, typeLabels, visibility, search]);
+    function resetFilters() {
+        setSearch('');
+        setVisibility('');
+        setType('');
+    }
+    useEffect(() => {
+        setLimit(200);
+        if (tree.current) tree.current.scrollTop = 0;
+    }, [search, visibility, type]);
+
+    function moveFocus(event: React.KeyboardEvent, fromInput = false) {
+        if (event.defaultPrevented || !tree.current || event.altKey || event.metaKey || event.ctrlKey) return;
+        const key = event.key;
+        if (key === 'Escape') {
+            resetFilters();
+            input.current?.focus();
+            return;
+        }
+        if (fromInput && key === 'Enter' && filtering) {
+            if (matches[0] && !disabled) select(matches[0]);
+            return;
+        }
+        if (fromInput && key !== 'ArrowDown') return;
+        if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
+        const buttons = Array.from(tree.current.querySelectorAll<HTMLButtonElement>('.table-name, .folder, .object-row'));
+        const current = event.target as HTMLButtonElement;
+        const index = buttons.indexOf(current);
+        if (!fromInput && index < 0) return;
+        event.preventDefault();
+        let next = index;
+        if (key === 'Home') next = 0;
+        if (key === 'End') next = buttons.length - 1;
+        if (key === 'ArrowUp' && index === 0) return input.current?.focus();
+        if (key === 'ArrowDown' || key === 'ArrowUp') next += key === 'ArrowDown' ? 1 : -1;
+        if (key === 'ArrowLeft' || key === 'ArrowRight') {
+            const toggle = current.matches('.folder') ? current :
+                current.parentElement?.querySelector<HTMLButtonElement>('.expander');
+            const expand = key === 'ArrowRight';
+            if (toggle && toggle.getAttribute('aria-expanded') !== String(expand)) return toggle.click();
+            if (!expand) {
+                const parent = current.closest('.tree-leaves')?.previousElementSibling ??
+                    current.parentElement?.closest('.tree-group')?.parentElement?.querySelector('.table-name');
+                if (parent instanceof HTMLButtonElement) parent.focus();
+                return;
+            }
+            if (toggle) next++;
+        }
+        buttons[next]?.focus();
+    }
     const modifier = navigator.platform.includes('Mac') ? '⌘' : 'Ctrl';
     function queryProps(object: ModelObject) {
         if (!insertReference || disabled || !canInsertReference(object)) return {};
@@ -175,83 +257,98 @@ export function Explorer({
             },
         };
     }
-    const tableRow = (table: ModelObject, inSearch = false) => {
-        const selectedRow = selected?.id === table.id;
-        const hasMenu = menu?.tableId === table.id;
-        const actionsLabel = `Actions for ${table.name}`;
-        function openAtButton(opener: HTMLButtonElement) {
-            const rect = opener.getBoundingClientRect();
-            setMenu({ tableId: table.id, opener, x: rect.left, y: rect.bottom + 3, above: rect.top - 3 });
-        }
-        return <div key={table.id} className={'table-row' + (selectedRow ? ' selected' : '')}
-            onContextMenu={event => {
-                event.preventDefault();
-                if (disabled) return;
-                const button = event.target instanceof Element ? event.target.closest('button') : null;
-                const opener = button ?? event.currentTarget.querySelector<HTMLButtonElement>('.table-name, .object-row');
-                if (!opener) return;
-                setMenu({ tableId: table.id, opener, x: event.clientX, y: event.clientY, above: event.clientY });
-            }}
-            onKeyDown={event => {
-                if (event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) return;
-                event.preventDefault();
-                if (!disabled && event.target instanceof HTMLButtonElement) openAtButton(event.target);
-            }}>
-            {!inSearch && <button className="expander" onClick={() => toggle(table.path)}
-                aria-label={`${open.has(table.path) ? 'Collapse' : 'Expand'} ${table.name}`}
-                aria-expanded={open.has(table.path)}>
-                {open.has(table.path) ? <ChevronDown /> : <ChevronRight />}
-            </button>}
-            <button className={inSearch ? 'object-row' : 'table-name'} disabled={disabled}
-                aria-current={selectedRow ? 'true' : undefined} title={table.path} onClick={() => select(table)}
-                {...queryProps(table)}>
-                <Table2 size={16} /><span>{table.name}{inSearch && <small>{table.path}</small>}</span>
-            </button>
-            <button className="table-action-trigger" disabled={disabled} aria-label={actionsLabel} title={actionsLabel}
-                aria-haspopup="menu" aria-expanded={hasMenu} aria-controls={hasMenu ? 'explorer-table-actions' : undefined}
-                onClick={event => { if (hasMenu) closeMenu(); else openAtButton(event.currentTarget); }}>
-                <MoreHorizontal size={16} aria-hidden="true" />
-            </button>
-        </div>;
-    };
-    const row = (o: ModelObject, inSearch = false) => {
+    function row(o: ModelObject, inSearch = false) {
+        const table = o.type === 'Table';
         const selectable = o.type === 'Measure' && !!toggleMeasure;
         const active = bulkIds?.size ? bulkIds.has(o.id) : selected?.id === o.id;
         const isRoot = o.type === 'Model';
-        const title = isRoot ? 'Properties' : selectable ? `${o.path} · ${modifier}-click to select multiple measures` : o.path;
-        return (
-            <button
-                key={o.id}
-                title={title}
-                {...queryProps(o)}
+        const title = isRoot ? 'Properties' : selectable ? o.path + ' · ' + modifier + '-click to select multiple measures' : o.path;
+        const hasMenu = menu?.id === o.id;
+        const actionsLabel = 'Actions for ' + o.path;
+        const expanded = table && open.has(o.path);
+        function openAtButton(opener: HTMLButtonElement) {
+            const rect = opener.getBoundingClientRect();
+            setMenu({ id: o.id, opener, x: rect.left, y: rect.bottom + 3, above: rect.top - 3 });
+        }
+        return <div key={o.id} className={(table ? 'table-row' : 'leaf-row') + (active ? ' selected' : '')}
+            onContextMenu={event => {
+                if (isRoot) return;
+                event.preventDefault();
+                const opener = event.target instanceof Element && event.target.closest('button');
+                if (opener && !disabled) setMenu({ id: o.id, opener, x: event.clientX, y: event.clientY, above: event.clientY });
+            }}
+            onKeyDown={event => {
+                if (isRoot || disabled || event.defaultPrevented) return;
+                if (event.key === 'F2' && canInsertReference(o)) {
+                    event.preventDefault();
+                    onObjectAction('rename', o);
+                } else if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+                    event.preventDefault();
+                    if (event.target instanceof HTMLButtonElement) openAtButton(event.target);
+                }
+            }}>
+            {table && !inSearch && <button className="expander" onClick={() => toggle(o.path)}
+                aria-label={(expanded ? 'Collapse ' : 'Expand ') + o.name} aria-expanded={expanded}>
+                {expanded ? <ChevronDown /> : <ChevronRight />}
+            </button>}
+            <button title={title} {...queryProps(o)}
                 aria-pressed={selectable ? active : undefined}
                 aria-current={!selectable && active ? 'true' : undefined}
                 disabled={disabled}
-                className={'object-row' + (active ? ' selected' : '') + (isRoot && !inSearch ? ' model-properties-link' : '')}
-                onKeyDown={(event) => {
+                className={table && !inSearch ? 'table-name' : 'object-row' + (isRoot && !inSearch ? ' model-properties-link' : '')}
+                onKeyDown={event => {
                     if (selectable && (event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                         event.preventDefault();
                         toggleMeasure(o);
                     }
                 }}
-                onClick={(event) => {
+                onClick={event => {
                     if (selectable && (event.metaKey || event.ctrlKey)) toggleMeasure(o);
                     else select(o);
-                }}
-            >
-                <ObjectIcon type={o.type} />
-                <span>
-                    {isRoot ? 'Properties' : o.name}
+                }}>
+                <ObjectIcon type={o.type} size={table ? 16 : 15} />
+                <span>{isRoot ? 'Properties' : o.name}
                     {inSearch && <small>{isRoot ? 'Model' : o.path}</small>}
                 </span>
+                {types && o.dataType && <small className="field-type" aria-hidden="true">{o.dataType}</small>}
+                {o.isHidden && <EyeOff size={13} className="field-hidden" aria-hidden="true"><title>Hidden</title></EyeOff>}
+                {draftId === o.id && <i className="pending-dot" title="Unapplied draft" />}
             </button>
-        );
-    };
+            {!isRoot && <button className="table-action-trigger" disabled={disabled} aria-label={actionsLabel} title={actionsLabel}
+                aria-haspopup="menu" aria-expanded={hasMenu} aria-controls={hasMenu ? 'explorer-table-actions' : undefined}
+                onClick={event => { if (hasMenu) closeMenu(); else openAtButton(event.currentTarget); }}>
+                <MoreHorizontal size={16} aria-hidden="true" />
+            </button>}
+        </div>;
+    }
+
+    function branch(key: string, label: string, count: number, children: () => React.ReactNode, kind?: string) {
+        const expanded = open.has(key);
+        return <div key={key} className={kind ? 'model-group' : 'tree-group'}>
+            <button className="folder" onClick={() => toggle(key)} aria-expanded={expanded} title={label}>
+                {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                {kind ? <ObjectIcon type={kind} /> : <FolderClosed size={14} />}
+                <span>{label}</span><small>{count}</small>
+            </button>
+            {expanded && <div className="tree-leaves">{children()}</div>}
+        </div>;
+    }
+    function renderFolders(group: DisplayGroup, prefix: string): React.ReactNode {
+        return <>
+            {[...group.folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, child]) => {
+                const key = prefix + '/' + name;
+                return branch(key, name, child.count, () => renderFolders(child, key));
+            })}
+            {group.members.map(o => row(o))}
+        </>;
+    }
     return (
         <aside className="explorer">
             <div className="explorer-head">
                 <div className="title-row">
                     {dockHandle}<h2>Model explorer</h2>
+                    <button className="collapse-tree" aria-label="Collapse all" title="Collapse all"
+                        onClick={() => { resetFilters(); setOpen(new Set()); }}><ChevronsDownUp size={15} /></button>
                     <span className="explorer-add">
                         <button
                             className="side-icon"
@@ -261,15 +358,16 @@ export function Explorer({
                             disabled={disabled}
                         >
                             <Plus size={16} />
-                            New object
+                            <span>New object</span>
                         </button>
                     </span>
                 </div>
-                <label className="search">
+                <div className="search">
                     <Search size={16} />
                     <input
                         aria-label="Search objects"
                         ref={input}
+                        onKeyDown={event => moveFocus(event, true)}
                         placeholder="Search objects"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
@@ -281,104 +379,74 @@ export function Explorer({
                     ) : (
                         <kbd>{navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'} K</kbd>
                     )}
-                </label>
+                    <button popoverTarget="explorer-options" className="filter-trigger" aria-label="Explorer options"
+                        title="Explorer options" data-filtered={!!(type || visibility)}><ListFilter size={16} /></button>
+                </div>
+                <div id="explorer-options" popover="auto" className="explorer-options">
+                    <label>Object type
+                        <select value={type} onChange={event => setType(event.target.value)}>
+                            <option value="">All objects</option>
+                            {[...new Set(typeLabels.values())].sort().map(label => <option key={label}>{label}</option>)}
+                        </select>
+                    </label>
+                    {metadata && <>
+                        <label>Visibility filter
+                            <select value={visibility} onChange={event => setVisibility(event.target.value)}>
+                                <option value="">All objects</option>
+                                <option value="visible">Visible only</option>
+                                <option value="hidden">Hidden only</option>
+                            </select>
+                        </label>
+                        <label><input type="checkbox" checked={folders} onChange={event => setFolders(event.target.checked)} />
+                            Group by display folder</label>
+                        <label><input type="checkbox" checked={types} onChange={event => setTypes(event.target.checked)} />
+                            Show data types</label>
+                    </>}
+                </div>
+                {(type || visibility) && <div className="filter-summary">
+                    <span>{[type, visibility === 'hidden' ? 'Hidden' : visibility === 'visible' ? 'Visible' : ''].filter(Boolean).join(' · ')}</span>
+                    <button title="Clear filters" aria-label="Clear filters" onClick={resetFilters}><X size={14}/></button>
+                </div>}
             </div>
-            <div className="tree-scroll">
-                {needle ? (
+            <div className="tree-scroll" ref={tree} onKeyDown={event => moveFocus(event)}>
+                {filtering ? (
                     <>
                         <div className="tree-section">
                             <span>Search results</span>
                             <span>{matches.length}</span>
                         </div>
-                        {matches.slice(0, 200).map((o) => o.type === 'Table' ? tableRow(o, true) : row(o, true))}
-                        {matches.length === 0 && <p className="tree-empty">No matching objects</p>}
-                        {matches.length > 200 && <p className="tree-empty">Showing the first 200 matches</p>}
+                        {matches.slice(0, limit).map(o => row(o, true))}
+                        {!matches.length && <p className="tree-empty">No matching objects</p>}
+                        {matches.length > limit && <button className="next-matches" onClick={() => setLimit(limit + 200)}>
+                            Show {Math.min(200, matches.length - limit)} more</button>}
                     </>
                 ) : (
                     <>
                         <div className="tree-section">Model</div>
                         {root && row(root)}
-                        {Array.from(groups.model, ([category, items]) => {
-                            const key = `model:${category}`;
-                            return (
-                                <div key={key}>
-                                    <button
-                                        className="folder"
-                                        onClick={() => toggle(key)}
-                                        aria-expanded={open.has(key)}
-                                    >
-                                        {open.has(key) ? (
-                                            <ChevronDown size={12} />
-                                        ) : (
-                                            <ChevronRight size={12} />
-                                        )}
-                                        <ObjectIcon
-                                            type={
-                                                items[0]?.type ??
-                                                (category === 'Relationships' ? 'Relationship' : 'Expression')
-                                            }
-                                        />
-                                        {category}
-                                        <small>{items.length}</small>
-                                    </button>
-                                    {open.has(key) && (
-                                        <div className="tree-leaves">
-                                            {items.length > 0 ? (
-                                                items.map((o) => row(o))
-                                            ) : (
-                                                <p className="tree-empty">
-                                                    No {category.toLowerCase()} in this model.
-                                                </p>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })}
+                        {Array.from(groups.model, ([category, items]) =>
+                            branch('model:' + category, category, items.length, () => items.length
+                                ? items.map(o => row(o))
+                                : <p className="tree-empty">No {category.toLowerCase()} in this model.</p>,
+                            items[0]?.type ?? (category === 'Relationships' ? 'Relationship' : 'Expression')))}
                         <div className="tree-section">
                             <span>Tables</span>
                             <span>{tables.length}</span>
                         </div>
-                        {tables.map((t) => {
-                            const children = groups.children.get(t.path)!;
-                            return (
-                                <div key={t.id} className="table-node">
-                                    {tableRow(t)}
-                                    {open.has(t.path) &&
-                                        Array.from(children, ([group, list]) => {
-                                            const key = `${t.path}/${group}`;
-                                            return (
-                                                <div className="tree-group" key={key}>
-                                                    <button
-                                                        className="folder"
-                                                        onClick={() => toggle(key)}
-                                                        aria-expanded={open.has(key)}
-                                                    >
-                                                        {open.has(key) ? (
-                                                            <ChevronDown size={12} />
-                                                        ) : (
-                                                            <ChevronRight size={12} />
-                                                        )}
-                                                        <FolderClosed size={14} />
-                                                        {group}
-                                                        <small>{list.length}</small>
-                                                    </button>
-                                                    {open.has(key) && (
-                                                        <div className="tree-leaves">
-                                                            {list.map((o) => row(o))}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            );
-                                        })}
-                                </div>
-                            );
-                        })}
+                        {tables.map(t => <div key={t.id} className="table-node">
+                            {row(t)}
+                            {open.has(t.path) && Array.from(groups.children.get(t.path)!, ([group, list]) => {
+                                const key = t.path + '/' + group;
+                                return branch(key, group, list.length, () =>
+                                    folders ? renderFolders(displayTree(list), key) : list.map(o => row(o)));
+                            })}
+                        </div>)}
                     </>
                 )}
             </div>
-            {menu && menuTable && !disabled && <ExplorerTableMenu anchor={menu} table={menuTable}
-                available={tableActions(menuTable)} close={closeMenu} perform={onTableAction} />}
+            {menu && menuObject && !disabled && <ExplorerMenu anchor={menu} object={menuObject}
+                available={menuObject.type === 'Table' ? tableActions(menuObject) : undefined}
+                query={!!insertReference} onObjectAction={onObjectAction} close={closeMenu} perform={onTableAction} />}
         </aside>
     );
 }

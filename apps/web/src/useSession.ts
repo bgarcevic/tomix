@@ -33,7 +33,7 @@ export function useSession() {
             const n = ++ticket;
             try {
                 const [snapshot, state, log] = await Promise.all([
-                    client.call<Snapshot>('session.snapshot'),
+                    client.call<Snapshot>('session.snapshot', { includeMetadata: true }),
                     client.call<Status>('session.status'),
                     client.call<{ steps: HistoryStep[] }>('session.history'),
                 ]);

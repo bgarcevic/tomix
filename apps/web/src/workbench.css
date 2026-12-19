@@ -1,0 +1,65 @@
+/* Keep the model identity and commands on one line at common desktop widths. */
+.topbar {
+    padding: 0 clamp(10px, 1.15vw, 22px);
+    height: 54px;
+    min-height: 54px;
+    gap: clamp(5px, .75vw, 13px);
+    flex-wrap: nowrap;
+}
+.topbar .brand { padding-right: 12px; }
+.topbar .model-title { min-width: 0; }
+.topbar nav { gap: 2px; }
+.topbar nav button { padding: 7px 10px; }
+.topbar .top-actions { gap: 5px; flex-wrap: nowrap; }
+.topbar .workspace-toggle[data-active=true] { color: var(--teal); }
+.topbar .workspace-toggle { padding-inline: 8px; }
+.topbar .workspace-toggle span { min-width: 0; }
+.panel-divider { background: linear-gradient(90deg, var(--panel) 2px, var(--line) 2px 3px, var(--paper) 3px); }
+.panel-divider.vertical { background: linear-gradient(var(--paper) 2px, var(--line) 2px 3px, var(--paper) 3px); }
+.workspace-pane > .inspector { border: none; }
+.workspace-pane > .explorer { box-shadow: none; }
+.inspector-title {
+    height: 42px;
+    padding: 16px 12px 0;
+    border: 0;
+}
+.inspector .property-search { margin: 12px 12px 0; }
+.model-properties .property-search { margin: 0 0 14px; max-width: 390px; }
+.property-search input { padding: 0; border: 0; }
+.property-search button { border: 0; background: none; }
+.inspector:not(.model-properties) .inspector-body { padding: 16px 14px; }
+.inspector .kind { margin-bottom: 14px; }
+.inspector .inspector-body label { margin-bottom: 13px; }
+.inspector :is(input, select, textarea, output):not(:focus) {
+    border-color: color-mix(in srgb, var(--control-line), var(--line) 55%);
+}
+.model-sheet { padding: 16px clamp(16px, 1.8vw, 30px) 25px; }
+.model-sheet .page-heading { margin: 10px 0 19px; gap: 10px; }
+.model-sheet h1 { font-size: clamp(21px, 1.95vw, 30px); letter-spacing: -.038em; }
+.model-sheet .heading-icon { width: 35px; height: 35px; border-radius: 8px; }
+.model-sheet .breadcrumb { gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.breadcrumb button { background: none; border: 0; padding: 3px; font-size: inherit; }
+.breadcrumb span button { color: var(--teal); padding-inline: 2px; overflow-wrap: anywhere; }
+.breadcrumb span { min-width: 0; gap: 4px; }
+.object-history { display: flex; padding-right: 6px; border-right: 1px solid var(--line); gap: 2px; }
+.object-history button { padding: 4px; }
+@media (max-width: 1220px) {
+    .topbar .brand strong { display: none; }
+    .topbar .workspace-toggle { max-width: 150px; }
+    .topbar nav button { padding-inline: 7px; }
+    .topbar .top-actions { gap: 3px; }
+}
+@media (max-width: 1080px) {
+    .topbar .workspace-toggle span { display: none; }
+    .topbar .workspace-toggle { padding: 7px; }
+    .topbar .brand { border: 0; padding-right: 0; }
+    .topbar .menu-trigger { padding-inline: 4px; }
+    .topbar nav svg { display: none; }
+}
+@media (max-width: 850px) {
+    .topbar { gap: 2px; }
+    .topbar .model-title { display: none; }
+}
+@media (max-width: 720px) {
+    .topbar { height: auto; padding: 5px 8px; flex-wrap: wrap; }
+}

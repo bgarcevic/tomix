@@ -8,6 +8,9 @@ export interface ModelObject {
     type: string;
     path: string;
     name: string;
+    isHidden?: boolean;
+    dataType?: string;
+    displayFolder?: string;
 }
 export interface Snapshot {
     name: string;

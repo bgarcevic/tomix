@@ -148,7 +148,7 @@ internal sealed partial class ServeSession : IProtocolMethods
             }
         }
         if (method == "session.snapshot")
-            return Envelope(await SnapshotAsync(scope, cancellationToken), scope);
+            return Envelope(await SnapshotAsync(scope, Flag(parameters, "includeMetadata"), cancellationToken), scope);
         if (method == "model.tree")
             return Envelope(await TreeAsync(scope, parameters, cancellationToken), scope);
         if (method == "command.run")
@@ -918,14 +918,25 @@ internal sealed partial class ServeSession : IProtocolMethods
         }
     }
 
-    private async Task<JsonObject> SnapshotAsync(SessionScope scope, CancellationToken cancellationToken)
+    private async Task<JsonObject> SnapshotAsync(SessionScope scope, bool includeMetadata, CancellationToken cancellationToken)
     {
         var snapshot = await scope.Session.GetLiveSnapshotAsync(cancellationToken);
         var objects = new JsonArray();
         var pending = new Stack<ModelObject>(snapshot.Snapshot.Objects.Reverse());
         while (pending.TryPop(out var node))
         {
-            objects.Add(Describe(node));
+            var item = Describe(node);
+            if (includeMetadata)
+            {
+                // Keep this projection small even for large models. Expressions and
+                // arbitrary property bags stay behind an explicit object.get.
+                item["isHidden"] = node.Hidden;
+                if (node.Property(PropertyBagKeys.DisplayFolder) is { Length: > 0 } folder)
+                    item["displayFolder"] = folder;
+                if (node.Property(PropertyBagKeys.DataType) is { Length: > 0 } dataType)
+                    item["dataType"] = dataType;
+            }
+            objects.Add(item);
             for (var i = node.Children.Count - 1; i >= 0; i--)
                 pending.Push(node.Children[i]);
         }

@@ -262,7 +262,8 @@ export function WorkspaceMode({ session, status, disabled, pending, capabilities
 
     return (
         <>
-            <button className="workspace-toggle" onClick={show} disabled={disabled} title={mirror?.database}>
+            <button className="workspace-toggle" onClick={show} disabled={disabled} title={mirror ? `Workspace mode · ${mirror.database}` : 'Workspace mode'}
+                aria-label={mirror ? `Workspace mode · ${mirror.database}` : 'Workspace mode'} data-active={!!mirror}>
                 <Link2 size={14} /><span>{mirror ? `Workspace mode · ${mirror.database}` : 'Workspace mode'}</span>
             </button>
             {dialog && createPortal(dialog, document.body)}

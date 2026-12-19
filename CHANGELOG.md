@@ -12,6 +12,12 @@ and the API surface that major versions protect.
 
 ### Added
 
+- The desktop explorer can group fields by display folder and filter by type
+  and visibility. Use **F2** to rename, **F4** to find a property and **Alt+←**
+  or **Alt+→** to return to an object. Open a measure draft as a query-scoped
+  definition to try it without modifying the model.
+- `session.snapshot` accepts `includeMetadata` for field visibility, data types
+  and display folders.
 - Desktop release archives for macOS, Windows, and Linux on x64 and Arm64.
   Each download includes the editor and the .NET backend.
 - **Model → Deploy…** can deploy a saved local model directly to a chosen server

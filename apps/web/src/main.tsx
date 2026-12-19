@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import tomixIcon from '../../desktop/icons/tomix.svg?no-inline';
 import {
     AlertCircle,
+    ArrowLeft,
+    ArrowRight,
     Braces,
     Check,
     ChevronRight,
@@ -34,9 +36,10 @@ import { PanelToggle, WorkspacePanels } from './WorkspacePanels';
 import { usePanelPreferences } from './panelPreferences';
 import { Explorer, ObjectIcon } from './Explorer';
 import { tablePath } from './session';
-import { countQuery, daxReference, previewQuery } from './daxQueries';
+import { copyQuery } from './queryFiles';
+import { countQuery, daxReference, distinctQuery, measureQuery, previewQuery } from './daxQueries';
 import { ColumnWorkspace, ColumnMetadata } from './ColumnWorkspace';
-import type { TableAction } from './ExplorerTableMenu';
+import type { TableAction, ObjectAction } from './ExplorerMenu';
 import { ModelFileMenu } from './ModelFileMenu';
 import { ToolbarMenu } from './ToolbarMenu';
 import { DependencyPanel, Inspector, Modal } from './Inspector';
@@ -53,6 +56,7 @@ import { useSession } from './useSession';
 import { useAppearance } from './useAppearance';
 import type { Dependencies, Detail, LiveSession, ModelObject } from './session';
 import './styles.css';
+import './workbench.css';
 
 type Tab = 'Model' | 'Queries' | 'Changes';
 function leaf(path = '') {
@@ -77,6 +81,8 @@ function App() {
     const themeLabel = `Switch to ${nextMode} mode`;
     const [tab, setTab] = useState<Tab>('Model');
     const [selection, setSelection] = useState<ModelObject>();
+    const [trail, setTrail] = useState<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
+    const [propertyFocus, setPropertyFocus] = useState<'name' | 'filter'>();
     const creatingId = useRef('');
     const [bulkIds, setBulkIds] = useState<Set<string>>(new Set());
     const [bulkDirty, setBulkDirty] = useState(false);
@@ -119,7 +125,17 @@ function App() {
     const languageLabel = language === 'powerquery' ? 'Power Query M' : language === 'dax' ? 'DAX' : 'Text';
     const measure = selected?.type === 'Measure';
     const column = selected?.type === 'Column' || selected?.type === 'CalculatedColumn';
-    const owner = column && selected ? model.objects.find(o => o.type === 'Table' && o.path === tablePath(selected.path)) : undefined;
+    const homeTable = selected && (column || measure) ? model.objects.find(o => o.type === 'Table' && o.path === tablePath(selected.path)) : undefined;
+    const owner = column ? homeTable : undefined;
+    function resolveVisit(ids: string[]) {
+        for (const id of ids) {
+            if (id === selected?.id) continue;
+            const item = model.root?.id === id ? model.root : model.objects.find(o => o.id === id);
+            if (item) return item;
+        }
+    }
+    const previousObject = resolveVisit(trail.back);
+    const nextObject = resolveVisit(trail.forward);
     const modelName =
         leaf(status?.model?.replace(/[\\/]definition[\\/]?$/i, '')).replace(/\.SemanticModel$/i, '') ||
         model.name ||
@@ -238,11 +254,20 @@ function App() {
             setTab('Model');
         }
     }
-    function select(o: ModelObject) {
-        if (busyRef.current || !leaveBulk()) return;
+    function select(o: ModelObject, direction?: 'back' | 'forward') {
+        if (busyRef.current || !leaveBulk()) return false;
+        if (o.id !== selected?.id && draft && !window.confirm('Discard your unapplied edits to this object?')) return false;
         setBulkIds(new Set());
+        setPropertyFocus(undefined);
         if (o.id !== selected?.id) {
-            if (draft && !window.confirm('Discard your unapplied edits to this object?')) return;
+            if (selected) {
+                const from = selected.id;
+                setTrail(current => direction ? {
+                    ...current,
+                    [direction]: current[direction].slice(current[direction].indexOf(o.id) + 1),
+                    [direction === 'back' ? 'forward' : 'back']: [from, ...current[direction === 'back' ? 'forward' : 'back']].slice(0, 100),
+                } : { back: [from, ...current.back].slice(0, 100), forward: [] });
+            }
             setDetail(undefined);
             setDeps(undefined);
             setDepsError('');
@@ -252,6 +277,12 @@ function App() {
         setTab('Model');
         setError('');
         setNotice('');
+        return true;
+    }
+    function showProperties(object: ModelObject, focus: 'name' | 'filter') {
+        if (!select(object)) return;
+        if (object.type !== 'Model' && !panelSettings.panels.propertiesOpen) panelSettings.change({ propertiesOpen: true });
+        setPropertyFocus(focus);
     }
     function edit(field: string, value: string) {
         if (
@@ -365,9 +396,29 @@ function App() {
         setNotice(sync?.status === 'succeeded' ? `Saved and synced to ${sync.target}` : 'Model saved');
     }
     const shortcut = useEffectEvent((event: KeyboardEvent) => {
-        if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey === event.metaKey) return;
+        if (event.defaultPrevented || event.isComposing) return;
         const key = event.key.toLowerCase();
-        const modalOpen = !!document.querySelector('dialog[open]');
+        const modalOpen = !!document.querySelector('dialog[open], :popover-open');
+        const target = event.target instanceof Element ? event.target : null;
+        if (!modalOpen && !event.ctrlKey && !event.metaKey && !event.shiftKey && tab === 'Model' && !bulk) {
+            if (event.altKey && !target?.closest('input, textarea, select, .monaco-editor, [contenteditable=true]')) {
+                const to = key === 'arrowleft' ? previousObject : key === 'arrowright' ? nextObject : undefined;
+                if (to) {
+                    event.preventDefault();
+                    select(to, key === 'arrowleft' ? 'back' : 'forward');
+                }
+            } else if (!event.altKey && selected && (key === 'f4' || (key === 'f2' &&
+                detail?.writableProperties?.includes('name') && !target?.closest('.tree-scroll, .monaco-editor')))) {
+                event.preventDefault();
+                showProperties(selected, key === 'f2' ? 'name' : 'filter');
+            }
+        }
+        if (event.altKey || event.ctrlKey === event.metaKey) return;
+        if (!modalOpen && tab === 'Model' && key === 'enter' && !event.shiftKey && canApply) {
+            event.preventDefault();
+            if (!event.repeat) void apply();
+            return;
+        }
         if (!modalOpen && key === 's' && event.shiftKey) {
             event.preventDefault();
             if (!event.repeat) panelSettings.change({ explorerOpen: !panelSettings.panels.explorerOpen });
@@ -387,7 +438,6 @@ function App() {
         const undo = key === 'z' && !event.shiftKey;
         const redo = (key === 'y' && !event.shiftKey) || (key === 'z' && event.shiftKey);
         if (!undo && !redo) return;
-        const target = event.target instanceof Element ? event.target : null;
         if (target?.closest('.monaco-editor')) return;
         if (target?.closest('input, textarea, [contenteditable="true"]')) {
             // Use Chromium's native text history, including Cmd+Y on macOS.
@@ -500,11 +550,26 @@ function App() {
             setNotice(`${objectLabel(removeTarget.type)} deleted`);
         });
     }
-    function testMeasure() {
-        if (!selected) return;
-        const ref = selected.name.replaceAll(']', ']]');
-        queries.add(`EVALUATE\nROW(\n    "${selected.name.replaceAll('"', '""')}",\n    [${ref}]\n)`, selected.name);
+    function testMeasure(object: ModelObject, expression?: string) {
+        const table = model.objects.find(o => o.type === 'Table' && o.path === tablePath(object.path));
+        if (!table || busyRef.current || !leaveBulk()) return;
+        queries.add(measureQuery(object.name, table.name, expression), object.name + (expression ? ' · Draft' : ''));
         setTab('Queries');
+    }
+    function onObjectAction(action: ObjectAction, object: ModelObject) {
+        if (readonly) return;
+        const reference = daxReference(object, model.objects);
+        if (action === 'properties' || action === 'rename') showProperties(object, action === 'rename' ? 'name' : 'filter');
+        else if (action === 'test') testMeasure(object);
+        else if (action === 'values' && reference && leaveBulk()) {
+            queries.add(distinctQuery(reference), object.name + ' · Values');
+            setTab('Queries');
+        } else if (action === 'insert' && reference) queries.active.document.insert(reference);
+        else if (action === 'copyReference' || action === 'copyPath') {
+            void copyQuery(action === 'copyPath' ? object.path : reference ?? object.path)
+                .then(() => setNotice(action === 'copyPath' ? 'Object path copied' : 'DAX reference copied'))
+                .catch(reason => setError(message(reason)));
+        }
     }
     function closeDialog() {
         if (busyRef.current) return;
@@ -623,6 +688,7 @@ function App() {
             <WorkspacePanels settings={panelSettings}
                 properties={propertiesAvailable ? handle => <Inspector dockHandle={handle}
                     selected={selected}
+                    focus={propertyFocus} onFocused={() => setPropertyFocus(undefined)}
                     detail={detail}
                     values={values}
                     edit={edit}
@@ -645,6 +711,8 @@ function App() {
                     objects={model.objects}
                     selected={selected}
                     select={select}
+                    draftId={draft?.id}
+                    onObjectAction={onObjectAction}
                     tableActions={tableActions}
                     onTableAction={onTableAction}
                     newObject={() => newObject()}
@@ -672,7 +740,16 @@ function App() {
                             {selected ? (
                                 <>
                                     <div className="breadcrumb">
-                                        {owner ? <span>{owner.name} <ChevronRight size={12} /></span> : selected.path
+                                        <div className="object-history">
+                                            <button disabled={!previousObject || readonly} title="Back (Alt+←)"
+                                                aria-label={previousObject ? 'Back to ' + previousObject.name : 'Back'}
+                                                onClick={() => previousObject && select(previousObject, 'back')}><ArrowLeft size={15}/></button>
+                                            <button disabled={!nextObject || readonly} title="Forward (Alt+→)"
+                                                aria-label={nextObject ? 'Forward to ' + nextObject.name : 'Forward'}
+                                                onClick={() => nextObject && select(nextObject, 'forward')}><ArrowRight size={15}/></button>
+                                        </div>
+                                        {homeTable ? <span><button aria-label={'Go to table ' + homeTable.name}
+                                            onClick={() => select(homeTable)}>{homeTable.name}</button><ChevronRight size={12} /></span> : selected.path
                                             .split('/')
                                             .slice(0, -1)
                                             .map((part, i) => (
@@ -691,6 +768,7 @@ function App() {
                                     </div>
                                     {owner && detail && <ColumnMetadata detail={detail} values={values} />}
                                     {inspectingModel && <Inspector selected={selected} detail={detail} values={values}
+                                        focus={propertyFocus} onFocused={() => setPropertyFocus(undefined)}
                                         edit={edit} disabled={readonly} />}
                                     {codeField && (
                                         <div className="editor-card">
@@ -747,6 +825,11 @@ function App() {
                                                         <Check size={15} />
                                                         Apply edits
                                                     </button>
+                                                    {measure && <button disabled={readonly || !values?.expression?.trim()}
+                                                        title="Open a query-only measure definition without applying your edits"
+                                                        onClick={() => testMeasure(selected, values?.expression)}>
+                                                        <Play size={14} />Test draft
+                                                    </button>}
                                                     <button
                                                         onClick={() => {
                                                             setDraft(undefined);
@@ -762,7 +845,7 @@ function App() {
                                                 <button
                                                     className="primary"
                                                     disabled={readonly}
-                                                    onClick={testMeasure}
+                                                    onClick={() => testMeasure(selected, status?.dirty ? values?.expression : undefined)}
                                                 >
                                                     <Play size={14} />
                                                     Test measure

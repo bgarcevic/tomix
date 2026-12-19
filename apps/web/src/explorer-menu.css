@@ -1,4 +1,4 @@
-.table-row .table-action-trigger {
+:is(.table-row, .leaf-row) .table-action-trigger {
     flex: none;
     width: 26px;
     height: 26px;
@@ -6,20 +6,20 @@
     margin-inline-end: 2px;
     opacity: 0;
 }
-.table-row:hover .table-action-trigger,
-.table-row:focus-within .table-action-trigger,
-.table-row.selected .table-action-trigger,
+:is(.table-row, .leaf-row):hover .table-action-trigger,
+:is(.table-row, .leaf-row):focus-within .table-action-trigger,
+:is(.table-row, .leaf-row).selected .table-action-trigger,
 .table-action-trigger[aria-expanded=true] {
     opacity: 1;
 }
 @media (hover: none) {
-    .table-row .table-action-trigger { opacity: 1; }
+    :is(.table-row, .leaf-row) .table-action-trigger { opacity: 1; }
 }
-.table-row .object-row {
+:is(.table-row, .leaf-row) .object-row {
     flex: 1;
     min-width: 0;
 }
-.table-row.selected .object-row small { color: inherit; }
+:is(.table-row, .leaf-row).selected .object-row small { color: inherit; }
 .explorer-table-menu {
     position: fixed;
     inset: auto;
@@ -45,4 +45,85 @@
     outline-offset: -2px;
     background: var(--selection);
     color: var(--selection-ink);
+}
+
+.leaf-row {
+    display: flex;
+    align-items: center;
+    border-radius: 5px;
+}
+.explorer .selected button:hover:not(:disabled) { background: transparent; }
+.explorer .selected button:focus-visible { outline: 1px solid currentColor; outline-offset: -2px; }
+.explorer .field-type, .explorer .field-hidden { margin-left: auto; font-size: 10px; opacity: .8; }
+.explorer .field-type + .field-hidden { margin-left: 0; }
+.explorer .folder span, .explorer .object-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explorer .folder small, .explorer .pending-dot { flex-shrink: 0; }
+.explorer .tree-leaves .tree-group { padding-left: 0; }
+.explorer .tree-leaves .tree-leaves { margin-left: 6px; padding-left: 7px; }
+.explorer .collapse-tree { padding: 5px; color: var(--muted); }
+.explorer .filter-trigger { anchor-name: --filter-trigger; padding: 3px; }
+.explorer .filter-trigger[data-filtered=true], .explorer-head:has(.explorer-options:popover-open) .filter-trigger {
+    background: var(--selection);
+    color: var(--selection-ink);
+}
+.explorer-options {
+    position: fixed;
+    position-anchor: --filter-trigger;
+    inset: auto;
+    top: anchor(bottom);
+    left: anchor(left);
+    position-try-fallbacks: flip-inline, flip-block;
+    margin: 8px 0 0;
+    width: 230px;
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 8px 32px var(--modal-shadow);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 14px;
+}
+.explorer-options label {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 12px;
+}
+.explorer-options label + label { margin-top: 12px; }
+.explorer-options select {
+    width: 100%;
+    padding: 6px;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    color: var(--ink);
+}
+.explorer .filter-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 6px;
+    color: var(--teal);
+    font-size: 12px;
+}
+.explorer .filter-summary button { padding: 4px; }
+.explorer .next-matches { width: 100%; font-size: 12px; color: var(--teal); }
+.explorer-table-menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 3px; }
+.explorer { container-type: inline-size; }
+.explorer .explorer-head { padding: 16px 12px 10px; }
+.explorer .search { margin-top: 12px; }
+.explorer .title-row { padding-inline: 0; }
+.explorer .title-row h2 { font-size: 15px; }
+@container (max-width: 290px) {
+    .explorer-add button span { display: none; }
+    .explorer .explorer-add button { padding: 5px; }
+    .explorer .explorer-head { padding-inline: 8px; }
+    .explorer .tree-scroll { padding-inline: 5px; }
+    .explorer .search kbd { display: none; }
+}
+@container (max-width: 215px) {
+    .explorer .title-row h2 { font-size: 13px; }
+    .explorer .title-row .collapse-tree { display: none; }
+    .explorer .tree-group { padding-left: 6px; }
+    .explorer .tree-leaves { padding-left: 4px; margin-left: 4px; }
+    .explorer .title-row .dock-grip { padding: 2px 0; }
 }

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, GitBranch, ListTree, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ChevronRight, GitBranch, ListTree, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { DependencyGraph } from './DependencyGraph';
 import { ObjectIcon } from './Explorer';
 import { canRemove, objectLabel } from './CreateObject';
 import { expressionField, propertyLabel, type Values } from './properties';
+import { tablePath } from './session';
 import type { Dependencies, Detail, ModelObject, Reference } from './session';
 
 const relationshipOptions: Record<string, string[]> = {
@@ -99,6 +100,8 @@ function PropertyInput({
 
 export function Inspector({
     dockHandle,
+    focus,
+    onFocused,
     selected,
     detail,
     values,
@@ -107,6 +110,8 @@ export function Inspector({
     disabled,
 }: {
     dockHandle?: React.ReactNode;
+    focus?: 'name' | 'filter';
+    onFocused?(): void;
     selected?: ModelObject;
     detail?: Detail;
     values?: Values;
@@ -114,6 +119,23 @@ export function Inspector({
     remove?(): void;
     disabled: boolean;
 }) {
+    const [filter, setFilter] = useState('');
+    const container = useRef<HTMLElement>(null);
+    const search = useRef<HTMLInputElement>(null);
+    const term = filter.trim().toLowerCase();
+    const matches = (key: string) => !term || propertyLabel(key).toLowerCase().includes(term) || key.toLowerCase().includes(term);
+    useEffect(() => { setFilter(''); }, [selected?.id]);
+    useEffect(() => {
+        if (!focus || !detail || selected?.id !== detail.id) return;
+        if (focus === 'name' && filter) {
+            setFilter('');
+            return;
+        }
+        const input = focus === 'name' ? container.current?.querySelector<HTMLInputElement>('input[aria-label="Name"]') : search.current;
+        (input ?? search.current)?.focus();
+        input?.select();
+        onFocused?.();
+    }, [focus, detail, selected?.id, filter, onFocused]);
     const type = selected?.type;
     const writable = detail?.writableProperties ?? [];
     const centerField = detail && expressionField(detail);
@@ -137,12 +159,12 @@ export function Inspector({
             : type === 'Expression'
               ? ['kind', 'remoteParameterName']
               : ['dataType', 'sourceColumn', 'mode', 'isHidden']),
-    ]).filter((k) => writable.includes(k));
-    const more = writable.filter((key) => key !== centerField && !primary.includes(key));
+    ]).filter((k) => writable.includes(k) && matches(k));
+    const more = writable.filter((key) => key !== centerField && matches(key) && !primary.includes(key));
     const sourceFields: string[] = isColumn ? primary.filter(key => key === 'dataType' || key === 'sourceColumn') : [];
     const readOnly = detail
         ? Object.entries(detail.properties).filter(
-              ([key, value]) => !writable.includes(key) && !(isModel && key === 'isHidden')
+              ([key, value]) => matches(key) && !writable.includes(key) && !(isModel && key === 'isHidden')
                   && ((value !== '' && value != null) || (isModel && ['culture', 'collation'].includes(key))),
           )
         : [];
@@ -159,24 +181,39 @@ export function Inspector({
             />
         );
     return (
-        <aside className={'inspector' + (isModel ? ' model-properties' : '')} aria-label={isModel ? 'Model settings' : 'Object properties'}>
+        <aside ref={container} className={'inspector' + (isModel ? ' model-properties' : '')} aria-label={isModel ? 'Model settings' : 'Object properties'}>
             {!isModel && <div className="inspector-title">
                 {dockHandle ?? <SlidersHorizontal size={17} />}
                 <h2>Properties</h2>
             </div>}
+            {selected && detail && <div className="search property-search">
+                <Search size={14} />
+                <input ref={search} aria-label="Filter properties" placeholder="Filter properties" value={filter}
+                    onChange={event => setFilter(event.target.value)} onKeyDown={event => {
+                        if (event.key === 'Escape') {
+                            event.preventDefault();
+                            setFilter('');
+                            event.currentTarget.blur();
+                        }
+                    }} />
+                {filter ? <button aria-label="Clear property filter" onClick={() => { setFilter(''); search.current?.focus(); }}>
+                    <X size={14} /></button> : <kbd>F4</kbd>}
+            </div>}
             {selected && detail && (
                 <div className={'inspector-body' + (isColumn ? ' column-properties' : '')} key={selected.id}>
-                    {!isModel && !isColumn && <div className="kind">
+                    {term && !primary.length && !more.length && !readOnly.length && !(type === 'Measure' && matches('homeTable')) &&
+                        <p className="hint">No matching properties</p>}
+                    {!term && !isModel && !isColumn && <div className="kind">
                         <ObjectIcon type={selected.type} size={14} />
                         {type === 'Expression' ? 'Shared expression' : selected.type}
                     </div>}
                     {primary.includes('name') && field('name')}
-                    {type === 'Measure' && (
+                    {type === 'Measure' && matches('homeTable') && (
                         <label>
                             Home table
                             <output>
                                 <ObjectIcon type="Table" />
-                                {selected.path.split('/')[0]}
+                                {tablePath(selected.path)}
                             </output>
                         </label>
                     )}
@@ -186,13 +223,13 @@ export function Inspector({
                         {sourceFields.map(field)}
                     </details>}
                     {more.length > 0 && (
-                        <details className="inspector-group" open={primary.length === 0 || undefined}>
+                        <details className="inspector-group" key={term ? 'more-search' : 'more'} open={!!term || primary.length === 0 || undefined}>
                             <summary>More properties</summary>
                             {more.map(field)}
                         </details>
                     )}
                     {readOnly.length > 0 && (
-                        <details className="inspector-group" open={writable.length === 0 || undefined}>
+                        <details className="inspector-group" key={term ? 'read-only-search' : 'read-only'} open={!!term || writable.length === 0 || undefined}>
                             <summary>Read-only properties</summary>
                             <dl className="props-list">
                                 {readOnly.map(([key, value]) => (
@@ -207,7 +244,7 @@ export function Inspector({
                             </dl>
                         </details>
                     )}
-                    {type && canRemove(type) && (
+                    {!term && type && canRemove(type) && (
                         <button className="delete" onClick={remove} disabled={disabled}>
                             <Trash2 size={14} />
                             Delete {objectLabel(type).toLowerCase()}…

@@ -38,3 +38,14 @@ export function daxReference(object: ModelObject, objects: ModelObject[]) {
     const table = objects.find(candidate => candidate.type === 'Table' && candidate.path === owner);
     if (table) return quotedTable(table.name) + bracketed(object.name);
 }
+
+export function measureQuery(name: string, table: string, expression?: string) {
+    const reference = bracketed(name);
+    const definition = expression ? 'DEFINE\n    MEASURE ' + quotedTable(table) + reference + ' =\n        ' +
+        expression.trim() + '\n\n' : '';
+    return definition + 'EVALUATE\nROW(\n    "' + name.replaceAll('"', '""') + '",\n    ' + reference + '\n)';
+}
+
+export function distinctQuery(reference: string) {
+    return 'EVALUATE\nTOPN(' + previewLimit + ', DISTINCT(' + reference + '), ' + reference + ', ASC)\nORDER BY ' + reference;
+}
