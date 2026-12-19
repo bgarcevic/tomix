@@ -1,7 +1,7 @@
 import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels';
 import type { PanelSettings } from './panelPreferences';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { AlignLeft, ListVideo, Copy, Database, ListPlus, FileCode2, FileDown, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
+import { AlignLeft, ListVideo, Copy, Database, ListPlus, FileCode2, FileDown, History, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
 import { Editor, QueryDocument } from './Editor';
 import { queryStatements, statementAt, type QueryStatement } from './queryScript';
 import { copyQuery, saveQueryAs } from './queryFiles';
@@ -131,7 +131,7 @@ function errorMessage(reason: unknown) {
     return reason instanceof Error ? reason.message : String(reason);
 }
 
-export function QueryWorkspace({ panelSettings, workspace, session, status, mode, objects, capabilities, runs, record, busy }: {
+export function QueryWorkspace({ panelSettings, workspace, session, status, mode, objects, capabilities, runs, record, busy, onReveal, showHistory }: {
     panelSettings: PanelSettings;
     workspace: ReturnType<typeof useQueryTabs>;
     session: LiveSession | null;
@@ -142,6 +142,8 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
     runs: QueryRun[];
     record(completed: CompletedQuery, tabId: number): QueryRun;
     busy: boolean;
+    onReveal(object?: ModelObject): void;
+    showHistory(): void;
 }) {
     const { resultsOpen, resultsHeight } = panelSettings.panels;
     const { active, tabs, select, update } = workspace;
@@ -272,6 +274,9 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
             </div>
             <button type="button" className="new-query" aria-label="New query" title="New query"
                 onClick={() => workspace.add()}><Plus size={16} /></button>
+            <button type="button" className="query-history" onClick={showHistory} title="Query history" aria-label="Query history">
+                <History size={15}/><span>History</span>
+            </button>
         </div>
         <div role="tabpanel" className="query-panel" id="query-editor-panel" aria-labelledby={`query-tab-${active.id}`}>
             <header className="query-header">
@@ -317,7 +322,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                     <Panel id="dax" className="query-editor-pane" minSize="20%">
                         <Editor key={active.id} mode={mode} session={session} capabilities={capabilities} objects={objects}
                             queryMode label="DAX query" document={active.document} value={active.text} onRun={run}
-                            onSelectionChange={setHasSelection}
+                            onReveal={onReveal} onSelectionChange={setHasSelection}
                             onChange={text => update(active.id, { text, notice: undefined })} />
                     </Panel>
                     {resultsOpen && <Separator className="panel-divider vertical" aria-label="Resize query results" />}

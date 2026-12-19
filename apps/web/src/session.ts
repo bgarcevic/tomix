@@ -74,6 +74,16 @@ export interface QueryRun extends CompletedQuery {
     id: number;
     tabId?: number;
 }
+export interface QueryLogItem {
+    id: number;
+    time: number;
+    query: string;
+    client: string;
+    database: string;
+    rows: number;
+    truncated: boolean;
+    durationMs?: number;
+}
 export interface Change {
     path: string;
     oldPath?: string;

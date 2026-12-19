@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LiveSession, type Change, type CompletedQuery, type DataTarget, type HistoryStep, type QueryRun, type Snapshot, type Status } from './session';
+import { LiveSession, type Change, type CompletedQuery, type DataTarget, type HistoryStep, type QueryRun, type QueryLogItem, type Snapshot, type Status } from './session';
 
 // A reconnect refetches the snapshot and the journal; it never replays a pending write.
 export function useSession() {
@@ -16,10 +16,26 @@ export function useSession() {
     const [connection, setConnection] = useState('Connecting');
     const [error, setError] = useState('');
     const [queryRuns, setQueryRuns] = useState<QueryRun[]>([]);
+    const [queryLog, setQueryLog] = useState<QueryLogItem[]>([]);
     const sequence = useRef(0);
     const recordQuery = useCallback((completed: CompletedQuery, tabId?: number) => {
         const run = { ...completed, id: ++sequence.current, tabId };
         setQueryRuns(previous => [run, ...previous].slice(0, 10));
+        const { query, client, result } = completed;
+        const entry: QueryLogItem = { id: run.id, query, client, time: Date.now(), database: result.database, durationMs: result.durationMs,
+            rows: result.rows.length, truncated: result.truncated };
+        // Query text can contain sensitive data. Keep the searchable log only in
+        // this window, with a separate bounded budget from the ten recent grids.
+        setQueryLog(previous => {
+            const next = [entry];
+            let length = entry.query.length;
+            for (const item of previous) {
+                length += item.query.length;
+                if (length > 1_000_000 || next.length === 100) break;
+                next.push(item);
+            }
+            return next;
+        });
         return run;
     }, []);
     useEffect(() => {
@@ -117,5 +133,5 @@ export function useSession() {
             current.close();
         };
     }, [recordQuery]);
-    return { session, refreshSession: () => refreshNow.current(), model, status, updateMirror, history, events, queryRuns, recordQuery, capabilities, connection, error, setError };
+    return { session, refreshSession: () => refreshNow.current(), model, status, updateMirror, history, events, queryRuns, queryLog, recordQuery, capabilities, connection, error, setError };
 }

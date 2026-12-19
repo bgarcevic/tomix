@@ -18,6 +18,7 @@ import {
     Play,
     RotateCcw,
     Save,
+    Search,
     SquareTerminal,
     Sun,
     Undo2,
@@ -30,6 +31,7 @@ import { QueryWorkspace, useQueryTabs } from './QueryWorkspace';
 import { canRefresh, RefreshButton, RefreshReview, useDataRefresh } from './DataRefresh';
 import { RefreshLog, RefreshLogButton } from './RefreshLog';
 import { canPreviewTable, TableData } from './TableData';
+import { QuickAccess, type Action, type QuickMode } from './QuickAccess';
 import { ModelChecks } from './ModelChecks';
 import { WorkspaceMode } from './WorkspaceMode';
 import { DeployModel } from './DeployModel';
@@ -74,7 +76,7 @@ function message(error: unknown) {
 }
 
 function App() {
-    const { session, refreshSession, model, status, updateMirror, history, events, queryRuns, recordQuery, capabilities, connection, error, setError } =
+    const { session, refreshSession, model, status, updateMirror, history, events, queryRuns, queryLog, recordQuery, capabilities, connection, error, setError } =
         useSession();
     const panelSettings = usePanelPreferences();
     const { mode, choose } = useAppearance();
@@ -82,6 +84,7 @@ function App() {
     const nextMode = mode === 'dark' ? 'light' : 'dark';
     const themeLabel = `Switch to ${nextMode} mode`;
     const [tab, setTab] = useState<Tab>('Model');
+    const [quick, setQuick] = useState<QuickMode>();
     const [checksOpen, setChecksOpen] = useState(false);
     const canCheck = capabilities.includes('dax.check') || capabilities.includes('bpa.run');
     const [selection, setSelection] = useState<ModelObject>();
@@ -434,6 +437,12 @@ function App() {
             }
         }
         if (event.altKey || event.ctrlKey === event.metaKey) return;
+        if (!modalOpen && key === 'p') {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) setQuick(event.shiftKey ? 'Actions' : 'Objects');
+            return;
+        }
         if (!modalOpen && key === 'o' && event.shiftKey && window.tomixQueryFiles?.open) {
             event.preventDefault();
             if (!event.repeat) void openQueryFile();
@@ -601,6 +610,48 @@ function App() {
                 .catch(reason => setError(message(reason)));
         }
     }
+    function reveal(object?: ModelObject) {
+        if (object) select(object);
+        else setNotice('No model object at the cursor');
+    }
+    function actions(): Action[] {
+        const mac = navigator.platform.includes('Mac');
+        const items: Action[] = [
+            { label: 'New DAX query', execute: () => { if (leaveBulk()) { queries.add(); setTab('Queries'); } } },
+            { label: 'Build query', detail: 'Group columns, filter data and evaluate measures', execute: () => {
+                if (leaveBulk()) { setTab('Queries'); queries.setBuilding(true); }
+            } },
+            { label: 'Model editor', execute: () => go('Model') },
+            { label: 'Queries', execute: () => go('Queries') },
+            { label: 'Review changes', detail: 'Inspect the session before saving', execute: () => go('Changes') },
+            { label: 'Toggle model explorer', shortcut: mac ? '⇧⌘S' : 'Ctrl+Shift+S',
+                execute: () => panelSettings.change({ explorerOpen: !panelSettings.panels.explorerOpen }) },
+            { label: themeLabel, execute: () => void choose(nextMode).catch(reason => setError(message(reason))) },
+        ];
+        if (window.tomixQueryFiles?.open)
+            items.push({ label: 'Open DAX query…', shortcut: mac ? '⇧⌘O' : 'Ctrl+Shift+O', execute: openQueryFile });
+        if (readonly) return items;
+        if (canCheck) items.push({ label: checksOpen && tab === 'Model' ? 'Hide model checks' : 'Check model',
+            detail: 'Validation and best practices', shortcut: mac ? '⇧⌘M' : 'Ctrl+Shift+M', execute: toggleChecks });
+        if (model.root) items.push({ label: 'Model properties', execute: () => select(model.root!) });
+        const table = selected?.type === 'Table' ? selected : homeTable;
+        if (table) {
+            items.push({ label: 'Preview table in DAX', detail: table.name, execute: () => openTableQuery(table) });
+            if (tableActions(table).newMeasure)
+                items.push({ label: 'New measure', detail: table.name, execute: () => newObject(table.id) });
+        }
+        if (!pendingDraft && capabilities.includes('object.add'))
+            items.push({ label: 'New object', execute: () => newObject() });
+        if (selected && !bulk) {
+            items.push({ label: 'Filter properties', detail: selected.name, shortcut: 'F4', execute: () => showProperties(selected, 'filter') });
+            if (detail?.writableProperties?.includes('name'))
+                items.push({ label: 'Rename object', detail: selected.name, shortcut: 'F2', execute: () => showProperties(selected, 'name') });
+            if (measure) items.push({ label: draft ? 'Test measure draft' : 'Test measure', detail: selected.name,
+                execute: () => testMeasure(selected, draft || status?.dirty ? values?.expression : undefined) });
+            if (column) items.push({ label: 'Preview distinct values in DAX', detail: selected.name, execute: () => onObjectAction('values', selected) });
+        }
+        return items;
+    }
     function closeDialog() {
         if (busyRef.current) return;
         if (dialog === 'new' && createDirty && !window.confirm('Discard this new object draft?')) return;
@@ -640,6 +691,10 @@ function App() {
                     <RefreshButton scope={{ kind: 'model' }} refresh={dataRefresh} session={session}
                         status={status} capabilities={capabilities} disabled={readonly} />
                 </ToolbarMenu>
+                <button className="quick-trigger" title={navigator.platform.includes('Mac') ? 'Quick access (⌘P) · Actions (⇧⌘P)' : 'Quick access (Ctrl+P) · Actions (Ctrl+Shift+P)'}
+                    aria-label="Quick access" aria-keyshortcuts="Control+P Meta+P" onClick={() => setQuick('Objects')}>
+                    <Search size={16} />
+                </button>
                 <span className="model-title" title={status?.model}>
                     {modelName}
                 </span>
@@ -819,6 +874,7 @@ function App() {
                                             {values ? (
                                                 <Editor
                                                     key={selected.id}
+                                                    onReveal={reveal}
                                                     session={session}
                                                     capabilities={capabilities}
                                                     objects={model.objects}
@@ -974,6 +1030,8 @@ function App() {
                     <QueryWorkspace
                         panelSettings={panelSettings}
                         workspace={queries}
+                        onReveal={reveal}
+                        showHistory={() => setQuick('Query history')}
                         session={session}
                         status={status}
                         mode={mode}
@@ -1001,6 +1059,15 @@ function App() {
                     />
                 )}
             </WorkspacePanels>
+            {quick && <QuickAccess initial={quick} objects={model.root ? [model.root, ...model.objects] : model.objects}
+                recentIds={trail.back} log={queryLog} actions={actions()} navigate={select} close={() => setQuick(undefined)}
+                openQuery={item => {
+                    if (!leaveBulk()) return;
+                    const run = queryRuns.find(run => run.id === item.id);
+                    const opened = queries.add(item.query, 'History ' + item.id);
+                    if (run) queries.update(opened.id, { batch: [run] });
+                    setTab('Queries');
+                }} />}
             <RefreshLog refresh={dataRefresh} />
             <footer>
                 <span>

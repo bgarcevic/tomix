@@ -3,6 +3,7 @@ import type { Appearance } from './useAppearance';
 import type { LiveSession, ModelObject } from './session';
 import { completeFormula, type FormulaLanguage } from './editorCompletions';
 import { daxDragType, daxReference } from './daxQueries';
+import { daxObjectAt } from './daxNavigation';
 import { queryStatements } from './queryScript';
 import './editor-tools.css';
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
@@ -139,6 +140,50 @@ for (const mode of ['light', 'dark'] as const) {
     });
 }
 
+function addModelNavigation(instance: monaco.editor.IStandaloneCodeEditor, queryMode: boolean,
+    objects: () => ModelObject[], reveal: (object?: ModelObject) => void) {
+    const model = instance.getModel()!;
+    const at = (position: monaco.IPosition) =>
+        daxObjectAt(model.getValue(), model.getOffsetAt(position), objects(), queryMode);
+    const mac = navigator.platform.includes('Mac');
+    const go = instance.addAction({
+        id: 'tomix.show-object',
+        label: 'Show model object',
+        keybindings: [monaco.KeyCode.F12],
+        keybindingContext: 'editorTextFocus',
+        run() {
+            const position = instance.getPosition();
+            if (position) reveal(at(position)?.object);
+        },
+    });
+    const mouse = instance.onMouseDown(({ event, target }) => {
+        if (!event.leftButton || !(mac ? event.metaKey : event.ctrlKey) ||
+            target.type !== monaco.editor.MouseTargetType.CONTENT_TEXT || !target.position) return;
+        const match = at(target.position);
+        if (!match) return;
+        event.preventDefault();
+        event.stopPropagation();
+        reveal(match.object);
+    });
+    const hover = monaco.languages.registerHoverProvider({ language: 'dax', pattern: model.uri.fsPath }, {
+        provideHover(document, position) {
+            if (model !== document) return;
+            const match = at(position);
+            if (!match) return;
+            const { object, start, end } = match;
+            const metadata = [object.type, object.dataType, object.isHidden && 'Hidden'].filter(Boolean).join(' · ');
+            // Model names are data. Keep them out of links and Markdown commands.
+            const path = object.path.replace(/[^\p{L}\p{N} ]/gu, '\\// A query tab keeps its model');
+            return {
+                range: monaco.Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
+                contents: [{ value: '**' + path + '**  \n' + metadata, isTrusted: false },
+                    { value: 'Show model object · F12 or ' + (mac ? '⌘' : 'Ctrl') + '+click' }],
+            };
+        },
+    });
+    return { dispose() { hover.dispose(); mouse.dispose(); go.dispose(); } };
+}
+
 // A query tab keeps its model and undo stack when its editor leaves the screen.
 export class QueryDocument {
     private model?: monaco.editor.ITextModel;
@@ -226,6 +271,7 @@ export function Editor({
     queryMode = false,
     document: queryDocument,
     onRun,
+    onReveal,
     onSelectionChange,
 }: {
     mode: Appearance;
@@ -241,6 +287,7 @@ export function Editor({
     document?: QueryDocument;
     onRun?(mode: 'selection' | 'all' | 'current'): void;
     onSelectionChange?(selected: boolean): void;
+    onReveal?(object?: ModelObject): void;
 }) {
     const container = useRef<HTMLDivElement>(null);
     const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -248,6 +295,8 @@ export function Editor({
     callback.current = onChange;
     const runQuery = useRef(onRun);
     runQuery.current = onRun;
+    const reveal = useRef(onReveal);
+    reveal.current = onReveal;
     const completions = useRef(objects);
     completions.current = objects;
     const [formatError, setFormatError] = useState('');
@@ -283,6 +332,8 @@ export function Editor({
             wordBasedSuggestions: 'off',
         }));
         queryDocument?.attach(instance, value);
+        const navigation = language === 'dax' && reveal.current
+            ? addModelNavigation(instance, queryMode, () => completions.current, object => reveal.current?.(object)) : null;
         const selectionChanged = () => {
             const range = instance.getSelection();
             onSelectionChange?.(!!range && !range.isEmpty());
@@ -317,6 +368,7 @@ export function Editor({
         });
         return () => {
             listener.dispose();
+            navigation?.dispose();
             selectionListener?.dispose();
             if (run) run.dispose();
             if (runAll) runAll.dispose();
