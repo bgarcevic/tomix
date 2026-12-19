@@ -1,5 +1,5 @@
-using static Tomix.Provider.Tom.Tests.XmlaResults;
 using Microsoft.AnalysisServices;
+using static Tomix.Provider.Tom.Tests.XmlaResults;
 
 namespace Tomix.Provider.Tom.Tests;
 

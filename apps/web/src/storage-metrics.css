@@ -1,0 +1,55 @@
+dialog:has(.metrics-target) { width: 580px; }
+dialog:has(.storage-summary) { width: 1080px; }
+.metrics-target, .storage-summary, .metric-options, .metric-options nav, .analyzing {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.metrics-target {
+    background: var(--inset);
+    color: var(--muted);
+    padding: 10px 12px;
+    border-radius: 6px;
+    margin-bottom: 16px;
+    overflow-wrap: anywhere;
+}
+.metrics-target strong { color: var(--ink); }
+.metrics-target ~ .dialog-actions { align-items: center; }
+.metrics-target ~ .dialog-actions .hint { margin: 0 auto 0 0; }
+.analyzing, .metrics-target ~ [role=alert] { margin-top: 12px; }
+.storage-summary { gap: 8px 18px; margin: 18px 0; font-size: 13px; color: var(--muted); }
+.storage-summary svg { color: var(--teal); margin-right: -10px; }
+.storage-summary strong { font-size: 20px; letter-spacing: -.025em; color: var(--ink); }
+.metric-options { justify-content: space-between; margin-bottom: 10px; }
+.metric-options nav { gap: 2px; }
+.metric-options nav button, .storage-grid button {
+    border: 0; padding: 7px 10px; font-size: 12px; background: transparent;
+}
+.metric-options nav button[aria-pressed=true] { color: var(--selection-ink); background: var(--selection); }
+.metric-options .search { height: 32px; margin-top: 0; }
+.metric-options input[type=search] { width: 160px; padding: 0; border: 0; background: transparent; }
+.storage-grid {
+    overflow: auto;
+    max-height: min(50vh, 500px);
+    min-height: 135px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-variant-numeric: tabular-nums;
+    scrollbar-width: thin;
+}
+.storage-grid .hint { margin: 12px; }
+.storage-grid tr:hover td { background: var(--hover); }
+.storage-grid :is(th, td):not(:first-child) { text-align: right; }
+.storage-grid th { padding: 1px; }
+.storage-grid th:first-child { padding-left: 4px; }
+.storage-grid th[aria-sort]:not([aria-sort=none]) { color: var(--teal); }
+.storage-grid .storage-object { padding: 0; color: var(--teal); text-align: left; }
+.storage-grid td:first-child { min-width: 150px; max-width: 340px; white-space: normal; overflow-wrap: anywhere; }
+.storage-grid small { display: block; color: var(--muted); font-size: 11px; }
+.metric-size { display: flex; align-items: center; gap: 9px; }
+.metric-size meter { min-width: 42px; width: 7vw; max-width: 100px; height: 14px; margin-right: auto; }
+.metric-size meter::-webkit-meter-bar { background: var(--inset); border: none; }
+.metric-size meter::-webkit-meter-optimum-value { background: var(--teal); border-radius: 4px; }
+.metric-size small { width: 50px; }

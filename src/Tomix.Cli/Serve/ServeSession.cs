@@ -9,6 +9,7 @@ using Tomix.App.Mutations;
 using Tomix.App.Query;
 using Tomix.App.Refresh;
 using Tomix.App.Session;
+using Tomix.App.Vertipaq;
 using Tomix.Cli.Commands;
 using Tomix.Cli.Interactive;
 using Tomix.Cli.Output;
@@ -41,6 +42,8 @@ internal sealed partial class ServeSession : IProtocolMethods
     internal ServeSession(SessionHost host)
     {
         _host = host;
+        if (host.Opener.Metrics is not null)
+            Methods = [.. Methods, "model.metrics"];
     }
 
     public IReadOnlyList<string> Methods { get; } =
@@ -121,6 +124,8 @@ internal sealed partial class ServeSession : IProtocolMethods
         await ResolveIdAsync(scope, method, parameters, cancellationToken);
         if (method is "workspace.parameters" or "deploy.parameters")
             return await DeploymentParametersAsync(scope, method, parameters, cancellationToken);
+        if (method == "model.metrics" && _host.Opener.Metrics is { } metrics)
+            return await StorageMetricsAsync(scope, parameters, metrics, cancellationToken);
         if (method == "query.run")
             return await QueryAsync(scope, parameters, cancellationToken);
         if (method is "data.refresh" or "model.refresh")
@@ -264,6 +269,40 @@ internal sealed partial class ServeSession : IProtocolMethods
         // A server connection opened without a catalog (e.g. Desktop) has already selected a database.
         var snapshot = await scope.Session.GetLiveSnapshotAsync(cancellationToken);
         return scope.Model with { Database = snapshot.Snapshot.Name };
+    }
+
+    private async Task<JsonNode> StorageMetricsAsync(SessionScope scope, JsonObject parameters, VertipaqHandler metrics,
+        CancellationToken cancellationToken)
+    {
+        Only(parameters, "model.metrics", "expectedTarget");
+        if (parameters["expectedTarget"] is not JsonObject expected)
+            throw ProtocolException.InvalidParams("model.metrics needs the reviewed 'expectedTarget'.");
+        var target = await DataTargetAsync(scope, _host.Opener.WorkspaceMirror(scope.Model), cancellationToken)
+            ?? throw ProtocolException.Tomix("TOMIX_VERTIPAQ_UNSUPPORTED_SOURCE", "Storage metrics require a live model.",
+                "Open a server model or enable a workspace mirror.", 2);
+        var destination = WorkspaceTarget(target);
+        if (!JsonNode.DeepEquals(expected, destination))
+            throw ProtocolException.Tomix("TOMIX_CONFIRMATION_REQUIRED", "The model destination changed.",
+                "Review the server and database before requesting metrics again.", 1);
+
+        // The analyzer uses a separate read connection to the captured target.
+        // Never take a path, connection string, export or mutation option from the client.
+        var request = new VertipaqRequest(target, RemoteSyncTarget: null, TableFilter: null, ImportPath: null,
+            ExportPath: null, Obfuscate: false, Annotate: false, Save: false);
+        var result = await metrics.HandleAsync(request, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!result.Success || result.Data is null)
+        {
+            var diagnostic = result.Diagnostics.First();
+            throw ProtocolException.Tomix(diagnostic.Code, diagnostic.Message, diagnostic.Hint, result.ExitCode);
+        }
+
+        var stats = result.Data.Stats with { ServerName = null };
+        return Envelope(new JsonObject
+        {
+            ["target"] = destination,
+            ["stats"] = JsonSerializer.SerializeToNode(stats, ProtocolJsonContext.Default.VertipaqModelStats)
+        }, scope);
     }
 
     private async Task<JsonNode> RefreshDataAsync(SessionScope scope, string method, JsonObject parameters, CancellationToken cancellationToken)

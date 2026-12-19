@@ -18,6 +18,16 @@ and the API surface that major versions protect.
   definition to try it without modifying the model.
 - `session.snapshot` accepts `includeMetadata` for field visibility, data types
   and display folders.
+- **Model → Check model** groups DAX and best practice findings with links to
+  the objects. **Relationships** shows endpoints and active state. **Storage
+  metrics** uses the new read-only `model.metrics` request to inspect the saved
+  server model or workspace mirror with the VertiPaq analyzer.
+- The desktop query builder generates editable DAX from columns, measures and
+  filters. Open a `.dax` file, run the statement under the cursor, search the
+  session's query history, and sort or export filtered results to CSV.
+- Use **Ctrl+P** (macOS **⌘P**) to find objects, actions and query history.
+  Drop a local model on the welcome screen or reopen it from an optional
+  list of recent local models.
 - Desktop release archives for macOS, Windows, and Linux on x64 and Arm64.
   Each download includes the editor and the .NET backend.
 - **Model → Deploy…** can deploy a saved local model directly to a chosen server

@@ -12,6 +12,7 @@ import {
     Circle,
     Database,
     GitPullRequest,
+    HardDrive,
     Layers3,
     LoaderCircle,
     Moon,
@@ -34,6 +35,7 @@ import { canPreviewTable, TableData } from './TableData';
 import { QuickAccess, type Action, type QuickMode } from './QuickAccess';
 import { RelationshipDetail, RelationshipList } from './Relationships';
 import { TableContents } from './TableContents';
+import { StorageMetrics } from './StorageMetrics';
 import { ModelChecks } from './ModelChecks';
 import { WorkspaceMode } from './WorkspaceMode';
 import { DeployModel } from './DeployModel';
@@ -87,6 +89,7 @@ function App() {
     const themeLabel = `Switch to ${nextMode} mode`;
     const [tab, setTab] = useState<Tab>('Model');
     const [quick, setQuick] = useState<QuickMode>();
+    const [metricsOpen, setMetricsOpen] = useState(false);
     const [browseRelationships, setBrowseRelationships] = useState(false);
     const hasRelationships = model.objects.some(o => o.type === 'Relationship');
     const [checksOpen, setChecksOpen] = useState(false);
@@ -153,6 +156,12 @@ function App() {
         'Model';
     const pendingDraft = bulkDirty || !!draft || (dialog === 'new' && createDirty);
     const readonly = busy || !session;
+    const supportsMetrics = capabilities.includes('model.metrics');
+    const canAnalyze = supportsMetrics && !!status?.dataTarget && !status.sourceUnavailable &&
+        !readonly && !configuringWorkspace && !dataRefresh.busy;
+    useEffect(() => {
+        if (!session || !status?.dataTarget) setMetricsOpen(false);
+    }, [session, dataSource]);
     const canApply = !readonly && !!draft && detail?.id === draft.id && selected?.id === draft.id &&
         !conflict && (!Object.hasOwn(draft.values, 'name') || !!draft.values.name.trim()) &&
         (!measure || !!draft.values.expression?.trim());
@@ -637,6 +646,7 @@ function App() {
         if (readonly) return items;
         if (canCheck) items.push({ label: checksOpen && tab === 'Model' ? 'Hide model checks' : 'Check model',
             detail: 'Validation and best practices', shortcut: mac ? '⇧⌘M' : 'Ctrl+Shift+M', execute: toggleChecks });
+        if (canAnalyze) items.push({ label: 'Storage metrics', detail: 'Analyze VertiPaq memory usage', execute: () => setMetricsOpen(true) });
         if (hasRelationships) items.push({ label: 'Browse relationships', execute: () => setBrowseRelationships(true) });
         if (model.root) items.push({ label: 'Model properties', execute: () => select(model.root!) });
         const table = selected?.type === 'Table' ? selected : homeTable;
@@ -692,6 +702,10 @@ function App() {
                     {canCheck && <button role="menuitem" disabled={readonly} onClick={toggleChecks}
                         aria-keyshortcuts="Control+Shift+M Meta+Shift+M" title={navigator.platform.includes('Mac') ? '⇧⌘M' : 'Ctrl+Shift+M'}>
                         <ListChecks size={15} />{checksOpen && tab === 'Model' ? 'Hide model checks' : 'Check model'}
+                    </button>}
+                    {supportsMetrics && <button role="menuitem" disabled={!canAnalyze} onClick={() => setMetricsOpen(true)}
+                        title={status?.dataTarget ? 'Analyze VertiPaq storage' : 'Open a live model or enable a workspace mirror'}>
+                        <HardDrive size={15} />Storage metrics…
                     </button>}
                     <DeployModel session={session} status={status} pending={!!status?.dirty || pendingDraft}
                         capabilities={capabilities} disabled={readonly || configuringWorkspace || dataRefresh.busy}
@@ -1044,6 +1058,9 @@ function App() {
                     />
                 )}
             </WorkspacePanels>
+            {supportsMetrics && session && status?.dataTarget && <StorageMetrics key={dataSource} open={metricsOpen}
+                session={session} target={status.dataTarget} mirror={!!status.workspace}
+                disabled={!canAnalyze} objects={model.objects} select={select} close={() => setMetricsOpen(false)} />}
             {browseRelationships && <Modal title="Relationships" close={() => setBrowseRelationships(false)}>
                 <RelationshipList session={session} version={status?.version} objects={model.objects}
                     select={object => { if (select(object)) setBrowseRelationships(false); }} />

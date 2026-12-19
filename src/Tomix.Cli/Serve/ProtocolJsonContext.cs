@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Tomix.App.Format;
 using Tomix.Core.Models;
+using Tomix.Core.Vertipaq;
 
 namespace Tomix.Cli.Serve;
 
@@ -10,6 +11,7 @@ namespace Tomix.Cli.Serve;
 /// own <c>--output-format json</c> text, parsed as it is.
 /// </summary>
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
+[JsonSerializable(typeof(VertipaqModelStats))]
 [JsonSerializable(typeof(ModelChangeBatch))]
 [JsonSerializable(typeof(SessionState))]
 [JsonSerializable(typeof(IReadOnlyList<ExpressionDiagnostic>))]

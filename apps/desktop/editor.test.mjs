@@ -2608,3 +2608,56 @@ test('relationship search, endpoint navigation, table fields and change links sh
   await title('Quantity');
   assert.equal(await page.getByLabel('Description', { exact: true }).inputValue(), 'Edited through the table index');
 });
+
+for (const primary of [false, true]) {
+  test(`storage metrics on the ${primary ? 'primary server' : 'workspace mirror'} require a reviewed target and link to columns`, async t => {
+    const { page } = await openSample(t, 'qa-fixture');
+    await page.getByLabel('Name', { exact: true }).waitFor();
+    await assertModelActionEnabled(page, 'Storage metrics…', false);
+    const target = { server: 'localhost:53001', database: 'Example retail' };
+    const requests = [];
+    await page.routeWebSocket(url => url.pathname === '/ws', socket => {
+      const host = socket.connectToServer();
+      const statuses = new Set();
+      socket.onMessage(raw => {
+        const request = JSON.parse(String(raw));
+        if (request.method === 'session.status') statuses.add(request.id);
+        if (request.method !== 'model.metrics') return host.send(raw);
+        requests.push(request.params);
+        const stats = {
+          modelName: 'Retail', totalSize: 4096, tableCount: 2, columnCount: 2,
+          tables: [{ tableName: 'Customer', tableSize: 1024, rowCount: 3, columnCount: 1, partitionCount: 1 },
+            { tableName: 'Sales', tableSize: 3072, rowCount: 18, columnCount: 1, partitionCount: 1 }],
+          columns: [{ tableName: 'Sales', columnName: 'Quantity', totalSize: 3072, cardinality: 11,
+            dictionarySize: 1536, dataSize: 1024, dataType: 'Int64', encoding: 'Value' }],
+          relationships: [], partitions: [],
+        };
+        socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { data: { target, stats }, version: 0 } }));
+      });
+      host.onMessage(raw => {
+        const message = JSON.parse(String(raw));
+        if (statuses.delete(message.id)) Object.assign(message.result.data, { dataTarget: target },
+          primary ? { canReload: false, database: target.database } : { workspace: target });
+        socket.send(JSON.stringify(message));
+      });
+    });
+    await page.reload();
+    await chooseModelAction(page, 'Storage metrics…');
+    const dialog = page.getByRole('dialog', { name: 'Storage metrics' });
+    await dialog.getByText('localhost:53001 / Example retail').waitFor();
+    assert.equal(requests.length, 0);
+    await dialog.getByRole('button', { name: 'Analyze' }).click();
+    const rows = dialog.locator('tbody tr');
+    await rows.first().waitFor();
+    assert.deepEqual(requests, [{ expectedTarget: target }]);
+    assert.match(await rows.first().textContent(), /Sales/);
+    await dialog.getByRole('button', { name: 'Sort by Size' }).click();
+    assert.match(await rows.first().textContent(), /Customer/);
+    await dialog.getByRole('button', { name: 'Columns', exact: true }).click();
+    await dialog.getByLabel('Filter metrics').fill('sales quantity');
+    await dialog.getByRole('button', { name: 'Inspect Sales/Quantity' }).click();
+    await page.getByRole('heading', { name: 'Quantity', exact: true }).waitFor();
+    assert.equal(requests.length, 1);
+    await page.getByText('No pending changes').waitFor();
+  });
+}

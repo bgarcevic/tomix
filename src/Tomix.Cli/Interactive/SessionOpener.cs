@@ -5,6 +5,7 @@ using Tomix.App.Diagnostics;
 using Tomix.App.Models;
 using Tomix.App.Query;
 using Tomix.App.State;
+using Tomix.App.Vertipaq;
 using Tomix.Cli.Commands;
 using Tomix.Cli.Output;
 using Tomix.Core.Authentication;
@@ -18,7 +19,7 @@ namespace Tomix.Cli.Interactive;
 /// resolves the model, refuses one with staged work, and loads it through a live provider.
 /// </summary>
 internal sealed class SessionOpener(IReadOnlyList<IModelProvider> providers, CliStateStore state, StagingStore staging,
-    DeployModelHandler? deployments = null)
+    DeployModelHandler? deployments = null, VertipaqHandler? metrics = null)
 {
     /// <summary>
     /// The model <paramref name="explicitModel"/>, <c>--server</c>/<c>--database</c> or
@@ -49,6 +50,8 @@ internal sealed class SessionOpener(IReadOnlyList<IModelProvider> providers, Cli
         => new ActiveModelResolver(state).ResolveSyncTarget(primary, out remoteWorkspace);
 
     public MirrorParameterStore MirrorParameters => state.MirrorParameters;
+
+    public VertipaqHandler? Metrics { get; } = metrics;
 
     public QueryModelHandler Queries { get; } = new(providers, () => state.LoadCurrentSession());
 

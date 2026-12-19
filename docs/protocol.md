@@ -290,6 +290,7 @@ Clients should branch on `data.code`, not on `message`.
 | `dax.check` | request | Check the model's DAX and references. |
 | `query.run` | request | Run a DAX or DMV query against the connected server or workspace mirror. |
 | `data.refresh` | request | Process a table on the reviewed server model or workspace mirror. |
+| `model.metrics` | request | Read VertiPaq storage statistics for the reviewed primary server or workspace mirror. |
 | `model.refresh` | request | Process the entire saved model on the reviewed primary server or workspace mirror. |
 | `workspace.configure` | request | Configure the active connection's remote mirror for the open local model. |
 | `workspace.parameters` | request | Read Power Query parameters from the saved primary and the overrides for a particular mirror. |
@@ -1472,6 +1473,85 @@ indicates whether the client still held that preview. Applying consumes the
 preview. Another preview, closing the model, or disconnecting also releases
 it. Both preview and apply support `progressToken`.
 
+Here a client reads the saved parameters and previews creating a database.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "direct-1", "method": "deploy.parameters",
+  "params": { "server": "Finance", "database": "Sales Sandbox" }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "direct-1",
+  "result": { "data": {
+    "parameters": [{ "name": "Environment", "type": "Text", "expression": "\"production\"" }],
+    "overrides": {}
+  }, "diagnostics": [], "version": 12 }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "direct-2", "method": "deploy.preview",
+  "params": {
+    "server": "Finance", "database": "Sales Sandbox",
+    "parameterOverrides": { "Environment": "sandbox" }
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "direct-2",
+  "result": { "data": {
+    "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Sales Sandbox",
+    "status": "preview", "durationMs": null, "diff": null, "createsDatabase": true,
+    "previewId": "reviewed-plan", "parameterOverrides": { "Environment": "sandbox" }
+  }, "diagnostics": [], "version": 12 }
+}
+```
+
+If the user confirms the plan, apply it once.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "direct-3", "method": "deploy.apply",
+  "params": {
+    "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Sales Sandbox",
+    "previewId": "reviewed-plan"
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "direct-3",
+  "result": { "data": {
+    "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Sales Sandbox",
+    "status": "created", "durationMs": 1840,
+    "validation": { "issues": [], "errors": 0, "warnings": 0, "unprocessed": 2 }
+  }, "diagnostics": [], "version": 12 }
+}
+```
+
+If the user dismisses the review, discard the plan in place of applying it.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "direct-4", "method": "deploy.discard",
+  "params": { "previewId": "reviewed-plan" }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "direct-4",
+  "result": { "data": { "discarded": true }, "diagnostics": [], "version": 12 }
+}
+```
+
 #### `query.run`
 
 The `tx query` payload, for server-backed sessions. `maxRows` caps the rows
@@ -1511,6 +1591,43 @@ returned (default 1,000). `truncated` reports whether there were more rows. Quer
   }
 }
 ```
+
+#### `model.metrics`
+
+Reads the saved engine's VertiPaq statistics with the same analyzer as
+`tx vertipaq`. Send the `dataTarget` from `session.status` as `expectedTarget`.
+It identifies the primary server database for a live model or the mirror for
+a local model in workspace mode. The server rejects a changed destination.
+A local definition by itself has no storage statistics.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "metrics-1", "method": "model.metrics",
+  "params": { "expectedTarget": { "server": "localhost:53001", "database": "Sales" } }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "metrics-1",
+  "result": { "data": {
+    "target": { "server": "localhost:53001", "database": "Sales" },
+    "stats": {
+      "modelName": "Sales", "serverName": null, "extractionDate": "2026-02-20T13:00:00Z",
+      "totalSize": 0, "tableCount": 0, "columnCount": 0, "maxRowCount": 0,
+      "tables": [], "columns": [], "relationships": [], "partitions": []
+    }
+  }, "diagnostics": [], "version": 12 }
+}
+```
+
+The response contains `data.target` and `data.stats`. The latter reports the
+model name, extraction time, total size, counts and arrays of `tables`,
+`columns`, `relationships` and `partitions`. Sizes use bytes and percentages
+range from 0 to 100. Only the reviewed destination identifies the server.
+The request has no file, annotation or save options. Drafts and the undo
+journal are unchanged. Check for `model.metrics` in the session capabilities
+before offering this action on an older host.
 
 #### `data.refresh`
 

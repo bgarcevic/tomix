@@ -11,6 +11,7 @@ using Tomix.App.Deploy;
 using Tomix.App.Format;
 using Tomix.App.State;
 using Tomix.App.Update;
+using Tomix.App.Vertipaq;
 using Tomix.Auth;
 using Tomix.Cli.Commands;
 using Tomix.Cli.Interactive;
@@ -228,7 +229,8 @@ internal static class Program
         Func<CliConnectionState?> loadCurrentSession = services.LoadCurrentSession;
         var deployments = new DeployModelHandler(providers, services.State,
             httpClient: httpClient, bpaRules: services.BpaRules, configDirectory: services.ConfigDirectory);
-        var opener = new SessionOpener(providers, services.State, services.Staging, deployments);
+        var opener = new SessionOpener(providers, services.State, services.Staging, deployments,
+            new VertipaqHandler(providers, analyzer, mutations));
 
         var modules = new ICommandModule[]
         {

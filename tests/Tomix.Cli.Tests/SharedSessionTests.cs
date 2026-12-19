@@ -7,10 +7,12 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Tomix.App.Connect;
 using Tomix.App.Format;
+using Tomix.App.Vertipaq;
 using Tomix.Cli.Commands;
 using Tomix.Cli.Interactive;
 using Tomix.Cli.Serve;
 using Tomix.Core.Models;
+using Tomix.Core.Vertipaq;
 using Tomix.Provider.Tmdl;
 using Tomix.Provider.Tom;
 using Tomix.Tests.Support;
@@ -721,6 +723,74 @@ public sealed class SharedSessionTests
         Assert.Equal("TOMIX_WORKSPACE_CHANGED", (string?)stale["error"]?["data"]?["code"]);
         var local = await editor.RequestAsync("query.run", new JsonObject { ["query"] = "EVALUATE {1}" });
         Assert.Equal("TOMIX_QUERY_NO_REMOTE_TARGET", (string?)local["error"]?["data"]?["code"]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StorageMetrics_OnlyReadsTheReviewedServer_AndPreservesTheSession(bool primary)
+    {
+        var target = ModelReference.Remote(ModelReference.NormalizeEndpoint("Design"), "Sandbox");
+        var analyzer = new RecordingAnalyzer();
+        var provider = new MirrorProvider();
+        await using var shared = await Shared.StartAsync(remote: provider, analyzer: analyzer, decorate: primary
+            ? local => new TestLiveSession(local, target, new MirrorSession(target, 1, provider))
+            : null);
+        await using var editor = await shared.ConnectAsync("editor");
+        var missing = await editor.RequestAsync("model.metrics");
+        Assert.Equal(-32602, (int?)missing["error"]?["code"]);
+        if (!primary)
+        {
+            var unavailable = await editor.RequestAsync("model.metrics", new JsonObject { ["expectedTarget"] = new JsonObject() });
+            Assert.Equal("TOMIX_VERTIPAQ_UNSUPPORTED_SOURCE", (string?)unavailable["error"]?["data"]?["code"]);
+            shared.Host.Opener.SetWorkspaceMirror(new ModelReference(shared.ModelPath), target);
+        }
+        await editor.RequestAsync("object.add", new JsonObject { ["path"] = "Sales/Draft", ["type"] = "Measure", ["expression"] = "1" });
+        var before = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.True((bool?)before["dirty"]);
+        var reviewed = before["dataTarget"]!.DeepClone();
+        var wrong = reviewed.DeepClone();
+        wrong["database"] = "Different";
+        var changed = await editor.RequestAsync("model.metrics", new JsonObject { ["expectedTarget"] = wrong });
+        Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)changed["error"]?["data"]?["code"]);
+        var extra = await editor.RequestAsync("model.metrics", new JsonObject
+        {
+            ["expectedTarget"] = reviewed.DeepClone(),
+            ["annotate"] = true
+        });
+        Assert.Equal(-32602, (int?)extra["error"]?["code"]);
+        Assert.Null(analyzer.Target);
+        var reply = await editor.RequestAsync("model.metrics", new JsonObject { ["expectedTarget"] = reviewed.DeepClone() });
+        var data = reply["result"]!["data"]!;
+        Assert.True(JsonNode.DeepEquals(reviewed, data["target"]));
+        Assert.Equal(1024, (long?)data["stats"]?["totalSize"]);
+        Assert.Equal(12, (long?)data["stats"]?["tables"]?[0]?["rowCount"]);
+        Assert.DoesNotContain("private connection", data.ToJsonString());
+        Assert.Equal(target.Value, analyzer.Target?.Value);
+        Assert.Equal(target.Database, analyzer.Target?.Database);
+        var after = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.True((bool?)after["dirty"]);
+        Assert.Equal((long?)before["version"], (long?)after["version"]);
+        Assert.Equal((int?)before["undoSteps"], (int?)after["undoSteps"]);
+    }
+
+    private sealed class RecordingAnalyzer : IVertipaqAnalyzer
+    {
+        public ModelReference? Target { get; private set; }
+
+        public Task<VertipaqModelStats> AnalyzeAsync(ModelReference model, CancellationToken cancellationToken)
+        {
+            Target = model;
+            return Task.FromResult(new VertipaqModelStats("Sandbox", "private connection", null, 1024, 1, 0, 12,
+                [new VertipaqTableStats("Sales", 12, 1024, 1024, 1024, 0, 0, 0, 0, 100, 0, 1, 1, true)], [], [], []));
+        }
+
+        public Task<VertipaqModelStats> ImportAsync(string vpaxPath, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The session cannot import a metrics file.");
+
+        public Task<VertipaqExportResult> ExportAsync(ModelReference model, string vpaxPath, bool obfuscate,
+            string? dictionaryPath, CancellationToken cancellationToken)
+            => throw new InvalidOperationException("The session cannot export a metrics file.");
     }
 
     [Theory]
@@ -1897,7 +1967,8 @@ public sealed class SharedSessionTests
         /// <param name="decorate">Optional server capabilities for the sample's live session.</param>
         public static async Task<Shared> StartAsync(TimeProvider? time = null, string? webRoot = null, IModelProvider? remote = null,
             IWorkspaceCatalog? workspaces = null, Func<ILiveModelSession, ILiveModelSession>? decorate = null,
-            RecordingPrimaryProvider? primary = null, string modelName = SampleModel.DefaultName)
+            RecordingPrimaryProvider? primary = null, string modelName = SampleModel.DefaultName,
+            IVertipaqAnalyzer? analyzer = null)
         {
             var model = SampleModel.CopyToTemp(modelName);
             var log = TextWriter.Synchronized(new StringWriter());
@@ -1906,7 +1977,8 @@ public sealed class SharedSessionTests
             var formatter = new CompositeExpressionFormatterClient([new OfflineDaxFormatterClient()]);
             IReadOnlyList<IModelProvider> local = primary is null ? Providers : [primary, new TomFileModelProvider()];
             IReadOnlyList<IModelProvider> providers = remote is null ? local : [.. local, remote];
-            var opener = new SessionOpener(providers, services.State, services.Staging);
+            var opener = new SessionOpener(providers, services.State, services.Staging,
+                metrics: analyzer is null ? null : new VertipaqHandler(providers, analyzer, services.Mutations));
             var (session, failure) = await opener.TryOpenAsync(opener.Resolve(model.Path, null, null), showSpinner: false, CancellationToken.None);
             Assert.True(session is not null, failure?.Message);
             var host = new SessionHost(
