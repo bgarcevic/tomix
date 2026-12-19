@@ -1698,6 +1698,9 @@ test('one appearance applies to the welcome screen, model panels and Monaco, and
   const editorSurfaces = ['html', '.topbar', '.explorer', '.inspector', '.monaco-editor-background'];
 
   async function checkAppearance(page, mode, selectors) {
+    // The initial selection replaces the empty inspector. A detached element
+    // has no computed style, so measure the inspector attached to the model.
+    if (selectors === editorSurfaces) await page.getByLabel('Name', { exact: true }).waitFor();
     await control(page, mode === 'dark' ? 'light' : 'dark').waitFor();
     const paper = await page.locator('html').evaluate(root => getComputedStyle(root).backgroundColor);
     assert.equal(paper, mode === 'light' ? 'rgb(246, 248, 248)' : 'rgb(25, 38, 47)', `page surface in ${mode} mode`);
