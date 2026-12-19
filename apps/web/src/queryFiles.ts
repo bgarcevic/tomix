@@ -1,6 +1,8 @@
 declare global {
     interface Window {
         tomixQueryFiles?: {
+            open?(): Promise<{ name: string; text: string } | null>;
+            exportCsv?(text: string): Promise<boolean>;
             copy(text: string): Promise<void>;
             saveAs(name: string, text: string): Promise<boolean>;
         };
@@ -18,11 +20,19 @@ export async function copyQuery(text: string) {
 
 export async function saveQueryAs(name: string, text: string): Promise<boolean> {
     if (window.tomixQueryFiles) return window.tomixQueryFiles.saveAs(name, text);
-    const suggestedName = name + '.dax';
+    return saveText(name + '.dax', text, 'DAX query', 'text/plain', '.dax');
+}
+
+export async function exportCsv(text: string) {
+    if (window.tomixQueryFiles?.exportCsv) return window.tomixQueryFiles.exportCsv(text);
+    return saveText('Query results.csv', text, 'CSV file', 'text/csv', '.csv');
+}
+
+async function saveText(suggestedName: string, text: string, description: string, mime: string, extension: string) {
     if (window.showSaveFilePicker) {
         try {
             const file = await window.showSaveFilePicker({
-                suggestedName, types: [{ description: 'DAX query', accept: { 'text/plain': ['.dax'] } }],
+                suggestedName, types: [{ description, accept: { [mime]: [extension] } }],
             });
             const stream = await file.createWritable();
             await stream.write(text);
@@ -34,7 +44,7 @@ export async function saveQueryAs(name: string, text: string): Promise<boolean> 
         }
     }
     const link = document.createElement('a');
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const url = URL.createObjectURL(new Blob([text], { type: mime + ';charset=utf-8' }));
     link.href = url;
     link.download = suggestedName;
     link.click();

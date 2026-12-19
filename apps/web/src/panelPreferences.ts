@@ -7,7 +7,8 @@ const defaults = {
     explorerWidth: 21,
     propertiesWidth: 21,
     resultsOpen: true,
-    resultsHeight: 55,
+    // Zero lets the empty pane stay compact until the user resizes it.
+    resultsHeight: 0,
 };
 
 export type PanelPreferences = typeof defaults;

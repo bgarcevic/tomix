@@ -161,6 +161,11 @@ export class QueryDocument {
 
     focus() { this.editor?.focus(); }
 
+    cursorOffset() {
+        const pos = this.editor?.getPosition();
+        return pos && this.model ? this.model.getOffsetAt(pos) : 0;
+    }
+
     selectedText() {
         const range = this.editor?.getSelection();
         return range && !range.isEmpty() ? this.model?.getValueInRange(range) : undefined;
@@ -234,7 +239,7 @@ export function Editor({
     capabilities: string[];
     queryMode?: boolean;
     document?: QueryDocument;
-    onRun?(wholeDocument: boolean): void;
+    onRun?(mode: 'selection' | 'all' | 'current'): void;
     onSelectionChange?(selected: boolean): void;
 }) {
     const container = useRef<HTMLDivElement>(null);
@@ -287,12 +292,17 @@ export function Editor({
         const run = queryMode && instance.addAction({
             id: 'tomix.run-query', label: 'Run selection or query', keybindingContext: 'editorTextFocus',
             keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
-            run: () => runQuery.current?.(false),
+            run: () => runQuery.current?.('selection'),
+        });
+        const runCurrent = queryMode && instance.addAction({
+            id: 'tomix.run-current', label: 'Run current statement', keybindingContext: 'editorTextFocus',
+            keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.Enter],
+            run: () => runQuery.current?.('current'),
         });
         const runAll = queryMode && instance.addAction({
             id: 'tomix.run-all', label: 'Run all queries', keybindingContext: 'editorTextFocus',
             keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter],
-            run: () => runQuery.current?.(true),
+            run: () => runQuery.current?.('all'),
         });
         // Monaco already binds Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z. Add Cmd+Y on macOS too.
         const redo = instance.addAction({
@@ -310,6 +320,7 @@ export function Editor({
             selectionListener?.dispose();
             if (run) run.dispose();
             if (runAll) runAll.dispose();
+            if (runCurrent) runCurrent.dispose();
             redo.dispose();
             queryDocument?.detach(instance);
             instance.dispose();

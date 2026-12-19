@@ -3,7 +3,7 @@ const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { mkdirSync, readFileSync, renameSync, writeFileSync } = require("node:fs");
-const { lstat, rename, unlink, writeFile } = require("node:fs/promises");
+const { lstat, readFile, rename, unlink, writeFile } = require("node:fs/promises");
 const { cliData, launchSession } = require("./model-session.cjs");
 const { localEntry, startupModel } = require("./model-path.cjs");
 const { chooseLocalPath } = require("./local-picker.cjs");
@@ -316,6 +316,27 @@ async function connect(win, action, fields) {
   return openModel(win, choice.filePath);
 }
 
+async function saveEditorFile(event, name, text, csv = false) {
+  if (!fromEditor(event) || typeof text !== "string" || typeof name !== "string")
+    throw new Error("Open a query in the editor first.");
+  const filename = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "Query";
+  const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
+    title: csv ? "Export results" : "Save query as",
+    defaultPath: filename + (csv ? ".csv" : ".dax"),
+    filters: [{ name: csv ? "CSV file" : "DAX query", extensions: [csv ? "csv" : "dax"] }],
+  });
+  if (canceled || !filePath || !fromEditor(event)) return false;
+  if (csv && path.extname(filePath).toLowerCase() !== ".csv") throw new Error("Choose a .csv filename.");
+  const temporary = path.join(path.dirname(filePath), ".tomix-query-" + randomUUID() + ".tmp");
+  try {
+    await writeFile(temporary, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    await rename(temporary, filePath);
+    return true;
+  } finally {
+    await unlink(temporary).catch(error => { if (error.code !== "ENOENT") throw error; });
+  }
+}
+
 app.on("before-quit", () => {
   quitting = true;
 });
@@ -344,22 +365,23 @@ app.whenReady().then(async () => {
   ipcMain.on("tomix:close-model", event => {
     if (fromEditor(event)) closeModel(BrowserWindow.fromWebContents(event.sender));
   });
-  ipcMain.handle("tomix:save-query-as", async (event, name, text) => {
-    if (!fromEditor(event) || typeof text !== "string" || typeof name !== "string")
-      throw new Error("Open a query in the editor first.");
-    const filename = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "Query";
-    const { canceled, filePath } = await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender), {
-      title: "Save query as", defaultPath: filename + ".dax", filters: [{ name: "DAX query", extensions: ["dax"] }],
+  ipcMain.handle("tomix:save-query-as", (event, name, text) => saveEditorFile(event, name, text));
+  ipcMain.handle("tomix:export-results", (event, text) => saveEditorFile(event, "Query results", text, true));
+  ipcMain.handle("tomix:open-query", async event => {
+    if (!fromEditor(event)) throw new Error("Open a model first.");
+    const choice = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+      title: "Open DAX query", properties: ["openFile"], filters: [{ name: "DAX query", extensions: ["dax"] }],
     });
-    if (canceled || !filePath) return false;
-    const temporary = path.join(path.dirname(filePath), ".tomix-query-" + randomUUID() + ".tmp");
-    try {
-      await writeFile(temporary, text, { encoding: "utf8", mode: 0o600, flag: "wx" });
-      await rename(temporary, filePath);
-      return true;
-    } finally {
-      await unlink(temporary).catch(error => { if (error.code !== "ENOENT") throw error; });
-    }
+    const file = choice.filePaths[0];
+    if (choice.canceled || !file || !fromEditor(event)) return null;
+    const info = await lstat(file);
+    if (!info.isFile() || path.extname(file).toLowerCase() !== ".dax") throw new Error("Choose a .dax file.");
+    if (info.size > 8 * 1024 * 1024) throw new Error("Choose a query smaller than 8 MB.");
+    const input = await readFile(file);
+    const encoding = input[0] === 255 && input[1] === 254 ? "utf-16le"
+      : input[0] === 254 && input[1] === 255 ? "utf-16be" : "utf-8";
+    const text = new TextDecoder(encoding, { fatal: true }).decode(input);
+    return { name: path.basename(file, path.extname(file)), text };
   });
   ipcMain.handle("tomix:catalog", (event, action, fields) => fromEditor(event)
     ? browseCatalog(event.sender, action, fields) : { error: "Open the model editor first." });

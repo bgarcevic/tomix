@@ -1,9 +1,9 @@
-import { Group, Panel, Separator } from 'react-resizable-panels';
+import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels';
 import type { PanelSettings } from './panelPreferences';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { AlignLeft, Copy, Database, ListPlus, FileCode2, FileDown, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
+import { AlignLeft, ListVideo, Copy, Database, ListPlus, FileCode2, FileDown, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
 import { Editor, QueryDocument } from './Editor';
-import { queryStatements, type QueryStatement } from './queryScript';
+import { queryStatements, statementAt, type QueryStatement } from './queryScript';
 import { copyQuery, saveQueryAs } from './queryFiles';
 import { QueryBuilder } from './QueryBuilder';
 import type { QuerySpec } from './buildDax';
@@ -19,7 +19,7 @@ interface QueryTab {
     text: string;
     savedText: string;
     spec?: QuerySpec;
-    running?: { current: number; total: number };
+    running?: { current: number; total: number; started: number };
     batch?: QueryRun[];
     resultId?: number;
     error?: string;
@@ -86,11 +86,12 @@ export function useQueryTabs() {
         const request = new AbortController();
         requests.current.set(id, request);
         const total = statements.length;
+        const started = Date.now();
         const completed: QueryRun[] = [];
         update(id, { error: undefined, notice: undefined });
         try {
             for (const { text } of statements) {
-                update(id, { running: { current: completed.length + 1, total } });
+                update(id, { running: { current: completed.length + 1, total, started } });
                 const result = await session.call<QueryGrid>('query.run', {
                     query: text, maxRows: 1000, ...(guardWorkspace ? { expectedWorkspace: workspace ?? null } : {}),
                 }, { signal: request.signal });
@@ -115,6 +116,17 @@ export function useQueryTabs() {
     };
 }
 
+function Elapsed({ started }: { started: number }) {
+    const [elapsed, setElapsed] = useState(0);
+    useEffect(() => {
+        const tick = () => setElapsed(Math.floor((Date.now() - started) / 1000));
+        tick();
+        const timer = setInterval(tick, 1000);
+        return () => clearInterval(timer);
+    }, [started]);
+    return <span className="query-elapsed">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</span>;
+}
+
 function errorMessage(reason: unknown) {
     return reason instanceof Error ? reason.message : String(reason);
 }
@@ -133,6 +145,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
 }) {
     const { resultsOpen, resultsHeight } = panelSettings.panels;
     const { active, tabs, select, update } = workspace;
+    const [renaming, setRenaming] = useState<number>();
     const [hasSelection, setHasSelection] = useState(false);
     const mac = navigator.platform.includes('Mac');
     const remote = status?.canReload === false || !!status?.workspace;
@@ -146,14 +159,21 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
     const canFormat = !!session && capabilities.includes('dax.format') && statements.some(s => !s.dmv);
     const runLabel = hasSelection ? 'Run selection' : statements.length > 1 ? `Run all (${statements.length})` : 'Run';
     const tabRuns = runs.filter(run => run.tabId == null || run.tabId === active.id);
+    const resultPanel = usePanelRef();
+    const hasOutput = !!(active.batch?.length || tabRuns.length || active.running);
+    const height = resultsHeight || (hasOutput ? 55 : 22);
+    useLayoutEffect(() => {
+        if (resultsOpen && !resultsHeight) resultPanel.current?.resize(height + '%');
+    }, [height, resultsOpen, resultsHeight, resultPanel]);
     const hint = !session || !status ? 'Waiting for the model session…'
         : !remote ? 'Enable workspace mode or open a remote connection to run queries.'
         : !capabilities.includes('query.run') ? 'This session host does not support DAX queries.' : undefined;
 
-    function run(wholeDocument = false) {
+    function run(mode: 'selection' | 'all' | 'current') {
         if (!canRun || !session) return;
-        const selection = wholeDocument ? undefined : active.document.selectedText();
-        const queries = selection == null ? statements : queryStatements(selection);
+        const selection = mode === 'selection' ? active.document.selectedText() : undefined;
+        const current = mode === 'current' && statementAt(statements, active.document.cursorOffset());
+        const queries = current ? [current] : selection == null ? statements : queryStatements(selection);
         if (!queries.length) {
             update(active.id, { notice: 'Select a query to run.', error: undefined });
             return;
@@ -164,15 +184,15 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
 
     useEffect(() => {
         function keydown(event: globalThis.KeyboardEvent) {
-            if (event.defaultPrevented || event.isComposing || event.altKey || !(mac ? event.metaKey : event.ctrlKey) ||
+            if (event.defaultPrevented || event.isComposing || !(mac ? event.metaKey : event.ctrlKey) ||
                 document.querySelector('dialog[open]')) return;
             const source = event.target instanceof Element ? event.target : null;
             if (source?.closest('.monaco-editor, input, textarea, select, [contenteditable=true]')) return;
             const key = event.key.toLowerCase();
             if (key === 'enter') {
                 event.preventDefault();
-                if (!event.repeat) run(event.shiftKey);
-            } else if (key === 'z' || (key === 'y' && !event.shiftKey)) {
+                if (!event.repeat) run(event.altKey ? 'current' : event.shiftKey ? 'all' : 'selection');
+            } else if (!event.altKey && (key === 'z' || (key === 'y' && !event.shiftKey))) {
                 event.preventDefault();
                 if (key === 'y' || event.shiftKey) active.document.redo();
                 else active.document.undo();
@@ -183,6 +203,11 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
     });
 
     function tabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+        if (event.key === 'F2') {
+            event.preventDefault();
+            setRenaming(tabs[index].id);
+            return;
+        }
         const moves: Record<string, number> = {
             ArrowRight: (index + 1) % tabs.length,
             ArrowLeft: (index + tabs.length - 1) % tabs.length,
@@ -219,14 +244,27 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
         <div className="query-tab-bar">
             <div className="query-tabs" role="tablist" aria-label="Query tabs">
                 {tabs.map((tab, index) => <div key={tab.id} className={'query-tab' + (tab.id === active.id ? ' current' : '')}>
-                    <button id={`query-tab-${tab.id}`} type="button" role="tab" aria-label={tab.name}
+                    {renaming === tab.id ? <input autoFocus aria-label="Query tab name" className="tab-name"
+                        defaultValue={tab.name} onFocus={event => event.currentTarget.select()}
+                        onBlur={event => {
+                            const name = event.currentTarget.value.trim();
+                            if (name) update(tab.id, { name });
+                            setRenaming(undefined);
+                        }}
+                        onKeyDown={event => {
+                            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+                            event.preventDefault();
+                            if (event.key === 'Escape') event.currentTarget.value = tab.name;
+                            event.currentTarget.blur();
+                            requestAnimationFrame(() => document.getElementById('query-tab-' + tab.id)?.focus());
+                        }} /> : <button id={`query-tab-${tab.id}`} type="button" role="tab" aria-label={tab.name}
                         aria-selected={tab.id === active.id} aria-controls="query-editor-panel"
                         tabIndex={tab.id === active.id ? 0 : -1} title={tab.name}
-                        onClick={() => select(tab.id)} onKeyDown={event => tabKeys(event, index)}>
+                        onClick={() => select(tab.id)} onDoubleClick={() => setRenaming(tab.id)} onKeyDown={event => tabKeys(event, index)}>
                         {tab.running ? <LoaderCircle size={14} /> : <FileCode2 size={14} />}
                         <span>{tab.name}</span>
                         {tab.text !== tab.savedText && <i className="pending-dot" title="Unsaved query" />}
-                    </button>
+                    </button>}
                     <button className="close-query" type="button" aria-label={`Close ${tab.name}`}
                         title={tab.running ? 'Cancel the query before closing' : 'Close tab'} disabled={!!tab.running}
                         onClick={() => workspace.close(tab)}><X size={13} /></button>
@@ -238,14 +276,18 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
         <div role="tabpanel" className="query-panel" id="query-editor-panel" aria-labelledby={`query-tab-${active.id}`}>
             <header className="query-header">
                 <div className="query-actions" role="toolbar" aria-label="Query actions">
-                    {active.running ? <button onClick={workspace.cancel} aria-label="Cancel query"><Square size={13} />Cancel query
+                    {active.running ? <button onClick={workspace.cancel} aria-label="Cancel query"><Square size={13} />Cancel query <Elapsed started={active.running.started} />
                         {active.running.total > 1 && <span role="status">{active.running.current} of {active.running.total}</span>}
                     </button>
-                        : <button className="primary" disabled={!canRun} onClick={event => run(event.shiftKey)}
+                        : <button className="primary" disabled={!canRun} onClick={event => run(event.shiftKey ? 'all' : 'selection')}
                             aria-label={runLabel === 'Run' ? 'Run query' : runLabel}
                             aria-keyshortcuts={mac ? 'Meta+Enter' : 'Control+Enter'}
                             title={`Run selection or script (${mac ? '⌘' : 'Ctrl+'}Enter) · Run all (${mac ? '⇧⌘' : 'Ctrl+Shift+'}Enter) · Separate queries with ;`}>
                             <Play size={14} />{runLabel}<kbd>{mac ? '⌘↵' : 'Ctrl+↵'}</kbd></button>}
+                    {!active.running && statements.length > 1 && <button aria-label="Run current statement" disabled={!canRun}
+                        aria-keyshortcuts={mac ? 'Meta+Alt+Enter' : 'Control+Alt+Enter'}
+                        title={mac ? 'Run current statement (⌥⌘Enter)' : 'Run current statement (Ctrl+Alt+Enter)'}
+                        onClick={() => run('current')}><ListVideo size={15} />Current</button>}
                     <button onClick={() => workspace.setBuilding(true)} title={active.spec ? 'Refine the original field choices in a new tab' : 'Build query'}>
                         <ListPlus size={16} />Build query</button>
                     <button disabled={!active.text.trim()} onClick={() => void fileAction(true)}><FileDown size={15} />Save query as…</button>
@@ -268,7 +310,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                 {active.notice && <p className="query-feedback" role="status">{active.notice}</p>}
                 {active.error && <div role="alert" className="banner error">{active.error}</div>}
                 <Group orientation="vertical" defaultLayout={resultsOpen
-                    ? { dax: 100 - resultsHeight, results: resultsHeight } : { dax: 100 }}
+                    ? { dax: 100 - height, results: height } : { dax: 100 }}
                     onLayoutChanged={(layout, meta) => {
                         if (resultsOpen && meta.isUserInteraction) panelSettings.change({ resultsHeight: layout.results });
                     }}>
@@ -279,7 +321,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                             onChange={text => update(active.id, { text, notice: undefined })} />
                     </Panel>
                     {resultsOpen && <Separator className="panel-divider vertical" aria-label="Resize query results" />}
-                    {resultsOpen && <Panel id="results" className="query-results-container" minSize="15%">
+                    {resultsOpen && <Panel id="results" panelRef={resultPanel} className="query-results-container" minSize={hasOutput ? "135px" : "54px"}>
                         <QueryResults runs={tabRuns} batch={active.batch} selectedId={active.resultId}
                             openQuery={query => workspace.add(query)}
                             onSelect={resultId => update(active.id, { resultId })} running={!!active.running} />

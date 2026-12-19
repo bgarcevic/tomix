@@ -1,6 +1,7 @@
 export interface QueryStatement {
     text: string;
     offset: number;
+    end: number;
     dmv: boolean;
 }
 
@@ -17,7 +18,7 @@ export function queryStatements(source: string): QueryStatement[] {
             const text = start === 0 && end === source.length ? raw : raw.trim();
             const offset = start + raw.indexOf(text);
             const dmv = /^SELECT\b/i.test(source.slice(firstToken, firstToken + 7));
-            statements.push({ text, offset, dmv });
+            statements.push({ text, offset, end, dmv });
         }
         start = end + 1;
         firstToken = -1;
@@ -53,4 +54,10 @@ export function queryStatements(source: string): QueryStatement[] {
     }
     finish(source.length);
     return statements;
+}
+
+// A caret on a separator belongs to the preceding statement. Whitespace after
+// it targets the next statement, and a final empty separator keeps the last one.
+export function statementAt(statements: QueryStatement[], offset: number) {
+    return statements.find(part => offset <= part.end) ?? statements.at(-1);
 }

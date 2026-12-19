@@ -38,6 +38,8 @@ if (process.isMainFrame) {
     });
     contextBridge.exposeInMainWorld('tomixQueryFiles', {
       copy: text => ipcRenderer.invoke('tomix:copy-query', text),
+      open: () => ipcRenderer.invoke('tomix:open-query'),
+      exportCsv: text => ipcRenderer.invoke('tomix:export-results', text),
       saveAs: (name, text) => ipcRenderer.invoke('tomix:save-query-as', name, text),
     });
     // An editor can join an older live host that has no catalog RPCs. The installed

@@ -277,10 +277,83 @@
     position: static;
     background: var(--panel);
 }
-.query-results-pane .empty-message {
-    flex: 1;
-    min-height: 80px;
-    border: 0;
-    background: transparent;
-    text-align: center;
+.query-results-pane:has(.result-placeholder) {
+    min-height: 0;
+    justify-content: center;
+    background: var(--panel);
+    overflow: auto;
 }
+.result-placeholder {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--muted);
+    padding: 8px 14px;
+    font-size: 12px;
+}
+.result-placeholder h2 { font-size: 13px; color: var(--ink); margin-right: 5px; }
+.query-elapsed { font-variant-numeric: tabular-nums; }
+.query-tab .tab-name {
+    padding: 4px 6px;
+    border: 0;
+    color: var(--ink);
+    background: var(--card);
+    width: 145px;
+}
+.query-tab .tab-name:focus { outline-color: var(--on-antwerp); }
+.interactive-grid { flex: 1; background: var(--card); }
+.interactive-grid table { table-layout: fixed; border-spacing: 0; border-collapse: separate; }
+.interactive-grid th, .interactive-grid td { padding: 5px 10px; height: 28px; }
+.interactive-grid thead th { top: 0; z-index: 1; border-bottom-color: var(--control-line); }
+.interactive-grid thead th:not(.row-number) { padding: 0; }
+.interactive-grid thead button {
+    display: flex;
+    width: 100%;
+    padding: 6px 9px;
+    border: none;
+    border-radius: 0;
+    color: var(--ink);
+    background: transparent;
+    justify-content: space-between;
+}
+.interactive-grid :is(button:focus-visible, td:focus) { outline: 2px solid var(--teal); outline-offset: -2px; }
+.interactive-grid button span, .interactive-grid td { text-overflow: ellipsis; overflow: hidden; white-space: pre; }
+.interactive-grid [aria-sort=none] svg { color: var(--muted); opacity: .6; }
+.interactive-grid th:not([aria-sort=none]) svg { color: var(--teal); }
+.interactive-grid [role=separator] {
+    width: 7px;
+    position: absolute;
+    inset: 0 -3px 0 auto;
+    cursor: col-resize;
+    touch-action: none;
+}
+.interactive-grid [role=separator]:is(:focus-visible, :hover, :active) {
+    outline: none;
+    background: linear-gradient(90deg, transparent 2px, var(--teal) 2px 5px, transparent 5px);
+    z-index: 1;
+}
+.interactive-grid td[data-type=number] { font-variant-numeric: tabular-nums; text-align: right; }
+.interactive-grid td[data-type=null] { color: var(--muted); font-style: italic; }
+.interactive-grid tr:where(:hover, :focus-within) td { background: var(--hover); }
+.interactive-grid td:focus { background: var(--selection); color: var(--selection-ink); }
+.query-results-pane .interactive-grid .row-number {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    top: auto;
+    padding-inline: 5px;
+}
+.query-results-pane .interactive-grid thead .row-number { top: 0; z-index: 2; }
+.result-pages {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel);
+    padding: 2px 12px;
+    gap: 8px;
+}
+.result-pages button { padding: 3px; }
+.query-results-pane { overflow: auto; }
+.query-results-pane .batch-results { flex-shrink: 0; }

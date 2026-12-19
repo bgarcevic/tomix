@@ -244,6 +244,17 @@ function App() {
         if (busyRef.current || (tab !== 'Model' && !leaveBulk())) return;
         setTab(tab);
     }
+    async function openQueryFile() {
+        if (busyRef.current) return;
+        try {
+            const file = await window.tomixQueryFiles?.open?.();
+            if (!file || !leaveBulk()) return;
+            queries.add(file.text, file.name);
+            setTab('Queries');
+        } catch (reason) {
+            setError(message(reason));
+        }
+    }
     function toggleChecks() {
         if (busyRef.current) return;
         setChecksOpen(tab !== 'Model' || !checksOpen);
@@ -423,6 +434,11 @@ function App() {
             }
         }
         if (event.altKey || event.ctrlKey === event.metaKey) return;
+        if (!modalOpen && key === 'o' && event.shiftKey && window.tomixQueryFiles?.open) {
+            event.preventDefault();
+            if (!event.repeat) void openQueryFile();
+            return;
+        }
         if (!modalOpen && key === 'm' && event.shiftKey && canCheck && !readonly) {
             event.preventDefault();
             if (!event.repeat) toggleChecks();
@@ -609,7 +625,7 @@ function App() {
                     <strong aria-hidden="true">tomix</strong>
                 </div>
                 <PanelToggle side={leftPanel} settings={panelSettings} disabled={leftPanel === 'properties' && !propertiesAvailable} />
-                <ModelFileMenu onError={setError} />
+                <ModelFileMenu onError={setError} openQuery={openQueryFile} />
                 <ToolbarMenu label="Model">
                     {model.root && <button role="menuitem" disabled={readonly} onClick={() => select(model.root!)}>
                         <ObjectIcon type="Model" />Properties

@@ -2409,3 +2409,77 @@ test('the query builder creates editable grouped DAX, respects types and keeps e
   await page.getByRole('tab', { name: 'Query 1' }).click();
   await page.locator('.view-lines').filter({ hasText: /Result/ }).waitFor();
 });
+
+test('open a DAX file, run the statement under the caret and export only filtered, ordered rows', async t => {
+  const { page, app, model } = await openSample(t, 'qa-fixture');
+  await page.getByLabel('Name', { exact: true }).waitFor();
+  const file = join(model, 'Regional customers.dax');
+  const csv = join(model, 'customers.csv');
+  const second = 'EVALUATE ROW("Example", ";")';
+  await writeFile(file, '\uFEFFEVALUATE { 1 };\n' + second, 'utf8');
+  const target = { server: 'localhost:53001', database: 'Example mirror' };
+  const queries = [];
+  await page.routeWebSocket(url => url.pathname === '/ws', socket => {
+    const host = socket.connectToServer();
+    const statuses = new Set();
+    socket.onMessage(raw => {
+      const request = JSON.parse(String(raw));
+      if (request.method === 'session.status') statuses.add(request.id);
+      if (request.method !== 'query.run') return host.send(raw);
+      queries.push(request.params);
+      const data = { ...target, columns: [{ name: 'City' }, { name: 'Orders' }],
+        rows: [['DK, North', 12], ['Paris', null], ['=DK "South"', -3], ['DK East', 4]], durationMs: 16, truncated: true };
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { data, version: 0 } }));
+    });
+    host.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (statuses.delete(message.id)) Object.assign(message.result.data, { dataTarget: target, workspace: target });
+      socket.send(JSON.stringify(message));
+    });
+  });
+  await app.evaluate(({ dialog, clipboard }, [file, csv]) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: csv });
+    clipboard.writeText = text => { globalThis.queryClipboard = text; };
+  }, [file, csv]);
+  await page.reload();
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('File').click();
+  await page.getByRole('menuitem', { name: 'Open DAX query…' }).click();
+  const tab = page.getByRole('tab', { name: 'Regional customers' });
+  await tab.waitFor();
+  assert.equal(queries.length, 0);
+  await tab.dblclick();
+  const rename = page.getByLabel('Query tab name');
+  await rename.fill('Regions');
+  await rename.press('Enter');
+  await page.getByRole('tab', { name: 'Regions' }).waitFor();
+  await page.locator('.monaco-editor').click();
+  await page.keyboard.press('ControlOrMeta+End');
+  await page.keyboard.press('ControlOrMeta+Alt+Enter');
+  const grid = page.getByRole('region', { name: 'Query results' });
+  await grid.getByRole('cell', { name: 'Paris' }).waitFor();
+  assert.deepEqual(queries.map(q => q.query), [second]);
+  assert.deepEqual(queries[0].expectedWorkspace, target);
+  await grid.getByLabel('Filter results').fill('DK');
+  await button('Sort by Orders').click();
+  const orders = () => grid.locator('tbody tr td:nth-of-type(2)').allTextContents();
+  assert.deepEqual(await orders(), ['-3', '4', '12']);
+  await button('Export CSV').click();
+  await grid.getByText('Exported 3 rows').waitFor();
+  assert.equal(await readFile(csv, 'utf8'), '\uFEFFCity,Orders\r\n"\'=DK ""South""",-3\r\nDK East,4\r\n"DK, North",12\r\n');
+  await button('Sort by Orders').click();
+  assert.deepEqual(await orders(), ['12', '4', '-3']);
+  await button('Sort by Orders').click();
+  assert.deepEqual(await orders(), ['12', '-3', '4']);
+  const resize = grid.getByRole('separator', { name: 'Resize City' });
+  const width = Number(await resize.getAttribute('aria-valuenow'));
+  await resize.press('ArrowRight');
+  assert.ok(Number(await resize.getAttribute('aria-valuenow')) > width);
+  const city = grid.getByRole('cell', { name: 'DK East' });
+  await city.click();
+  await city.press('ControlOrMeta+c');
+  await grid.getByText('Cell copied').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.queryClipboard), 'DK East');
+  assert.equal(await page.getByRole('tab', { name: 'Query 1' }).count(), 1);
+});

@@ -1,34 +1,25 @@
 import { useMemo, useState } from 'react';
-import { Copy, Layers3, Search, SquareArrowOutUpRight } from 'lucide-react';
-import { copyQuery } from './queryFiles';
+import { Copy, Download, Layers3, Search, SquareArrowOutUpRight } from 'lucide-react';
+import { copyQuery, exportCsv } from './queryFiles';
+import { ResultTable } from './ResultTable';
+import { cellValue, displayRows, serializeRows, type Sort } from './queryData';
 import type { QueryGrid, QueryRun } from './session';
 
-function cellValue(value: unknown) {
-    return value === null ? 'null' : typeof value === 'object' ? JSON.stringify(value) : String(value);
-}
-
-export function ResultGrid({ grid, rowNumbers = false }: { grid: QueryGrid; rowNumbers?: boolean }) {
+export function ResultGrid({ grid }: { grid: QueryGrid }) {
     return (
         <div className="results">
             <table>
                 <thead><tr>
-                    {rowNumbers && <th className="row-number" scope="col" aria-label="Row number">#</th>}
                     {grid.columns.map((column, i) => <th key={i} scope="col">{column.name}</th>)}
                 </tr></thead>
                 <tbody>{grid.rows.map((row, i) => (
                     <tr key={i}>
-                        {rowNumbers && <th className="row-number" scope="row">{i + 1}</th>}
                         {row.map((value, j) => <td key={j}>{cellValue(value)}</td>)}
                     </tr>
                 ))}</tbody>
             </table>
         </div>
     );
-}
-
-function clipboardCell(value: unknown) {
-    const text = value == null ? '' : cellValue(value);
-    return /[\t\r\n"]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
 }
 
 function ResultView({ run, children, openQuery }: {
@@ -40,16 +31,22 @@ function ResultView({ run, children, openQuery }: {
     const [feedback, setFeedback] = useState('');
     const grid = run.result;
     const search = filter.trim().toLocaleLowerCase();
-    const visible = useMemo(() => search ? {
-        ...grid,
-        rows: grid.rows.filter(row => row.some(value => cellValue(value).toLocaleLowerCase().includes(search))),
-    } : grid, [grid, search]);
+    const [sort, setSort] = useState<Sort>();
+    const rows = useMemo(() => displayRows(grid, search, sort), [grid, search, sort]);
 
-    async function copyRows() {
-        const rows = [grid.columns.map(column => column.name), ...visible.rows];
+    async function copy(text: string, notice: string) {
         try {
-            await copyQuery(rows.map(row => row.map(clipboardCell).join('\t')).join('\n'));
-            setFeedback('Copied with headers');
+            await copyQuery(text);
+            setFeedback(notice);
+        } catch (error) {
+            setFeedback(error instanceof Error ? error.message : String(error));
+        }
+    }
+
+    async function saveResults() {
+        try {
+            if (await exportCsv(serializeRows(grid, rows, 'csv')))
+                setFeedback(`Exported ${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`);
         } catch (error) {
             setFeedback(error instanceof Error ? error.message : String(error));
         }
@@ -59,7 +56,7 @@ function ResultView({ run, children, openQuery }: {
         <div className="section-title">
             <Layers3 size={16} /><h2>Results</h2>
             <span className="count" aria-live="polite">
-                {search ? `${visible.rows.length} of ` : ''}{grid.rows.length} {grid.rows.length === 1 ? 'row' : 'rows'}{grid.truncated && ' · truncated'}
+                {search ? `${rows.length} of ` : ''}{grid.rows.length} {grid.rows.length === 1 ? 'row' : 'rows'}{grid.truncated && ' · truncated'}
             </span>
             <div className="grid-actions">
                 <label className="result-filter">
@@ -67,8 +64,10 @@ function ResultView({ run, children, openQuery }: {
                     <input type="search" aria-label="Filter results" placeholder="Filter results"
                         value={filter} onChange={event => { setFilter(event.target.value); setFeedback(''); }} />
                 </label>
-                <button disabled={!visible.rows.length} title="Copy visible rows with column headers"
-                    onClick={() => void copyRows()}><Copy size={14} />Copy rows</button>
+                <button disabled={!rows.length} title="Copy visible rows with column headers"
+                    onClick={() => void copy(serializeRows(grid, rows, 'tsv'), 'Copied with headers')}><Copy size={14} />Copy rows</button>
+                <button disabled={!rows.length} title="Export filtered rows with headers, in display order"
+                    onClick={() => void saveResults()}><Download size={14} />Export CSV</button>
             </div>
         </div>
         <div className="query-result-meta">
@@ -83,8 +82,9 @@ function ResultView({ run, children, openQuery }: {
             <button onClick={() => openQuery(run.query)}><SquareArrowOutUpRight size={13} />Open in new tab</button>
             <pre>{run.query}</pre>
         </details>
-        <ResultGrid grid={visible} rowNumbers />
-        {!visible.rows.length && <p className="query-feedback">{search ? 'No matching rows' : 'No rows returned'}</p>}
+        <ResultTable grid={grid} rows={rows} sort={sort} onSort={next => { setSort(next); setFeedback(''); }}
+            onCopy={value => void copy(value, 'Cell copied')} />
+        {!rows.length && <p className="query-feedback">{search ? 'No matching rows' : 'No rows returned'}</p>}
     </>;
 }
 
@@ -125,9 +125,9 @@ export function QueryResults({ runs, batch = [], selectedId, onSelect, running, 
                 </ResultView>
             ) : (
                 <>
-                    <div className="section-title"><Layers3 size={16} /><h2>Results</h2></div>
-                    <div className="empty-message">
-                        {running ? 'Running query…' : 'Use a semicolon (;) between queries to run them together. Results from connected agents also appear here.'}
+                    <div className="result-placeholder">
+                        <Layers3 size={15}/><h2>Results</h2>
+                        <span>{running ? 'Running query…' : 'Separate queries with a semicolon. Results from agents appear here too.'}</span>
                     </div>
                 </>
             )}
