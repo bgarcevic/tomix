@@ -207,8 +207,11 @@ export class LiveSession {
         });
     }
 
+    readVersioned<T>(method: string, params: object = {}, options?: RequestOptions) {
+        return this.request<Reply<T>>(method, params, options);
+    }
+
     async call<T>(method: string, params: object = {}, options?: RequestOptions): Promise<T> {
-        const response = await this.request<Reply<T>>(method, params, options);
-        return response.data;
+        return (await this.readVersioned<T>(method, params, options)).data;
     }
 }

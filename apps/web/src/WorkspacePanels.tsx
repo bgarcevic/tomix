@@ -19,10 +19,11 @@ export function PanelToggle({ side, settings, disabled }: { side: Side; settings
         onClick={() => change({ [field]: !panels[field] })}><Icon size={17} /></button>;
 }
 
-export function WorkspacePanels({ explorer, properties, children, settings }: {
+export function WorkspacePanels({ explorer, properties, children, settings, bottom }: {
     explorer: (handle: ReactNode) => ReactNode;
     properties?: (handle: ReactNode) => ReactNode;
     children: ReactNode;
+    bottom?: ReactNode;
     settings: PanelSettings;
 }) {
     const { panels, change } = settings;
@@ -62,7 +63,13 @@ export function WorkspacePanels({ explorer, properties, children, settings }: {
                 ...(visible.properties && { propertiesWidth: layout.properties }) });
         }}>
             {[sidebar(left), divider(left), <Panel key="document" id="document" minSize="20%" className="workspace-pane">
-                {children}
+                <Group orientation="vertical">
+                    <Panel id="canvas" className="workspace-pane" minSize="25%">{children}</Panel>
+                    {bottom && <Separator className="panel-divider vertical" aria-label="Resize model checks" />}
+                    {bottom && <Panel id="checks" defaultSize="33%" minSize="135px" maxSize="70%" className="workspace-pane">
+                        {bottom}
+                    </Panel>}
+                </Group>
             </Panel>, divider(rightSide), sidebar(rightSide)]}
         </Group>
         {drag && <div className="panel-drop-zones">{(['left', 'right'] as const).map(edge =>

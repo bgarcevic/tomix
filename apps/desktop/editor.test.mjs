@@ -2332,3 +2332,32 @@ test('a measure draft can be tested without applying it or disturbing the open q
   await page.getByText('No pending changes').waitFor();
   assert.equal(await readFile(file, 'utf8'), before);
 });
+
+test('model checks find real references and best practice findings, navigate and recheck applied edits', async t => {
+  const { model, restart } = await openSample(t, 'qa-fixture', { startAtWelcome: true });
+  const file = join(model, 'tables', 'Sales.tmdl');
+  const broken = (await readFile(file, 'utf8')).replace('SUM ( Sales[Amount] )', 'SUM ( Sales[MissingAmount] )');
+  await writeFile(file, broken);
+  const page = await restart({ withModel: true });
+  await page.getByLabel('Name', { exact: true }).waitFor();
+  await chooseModelAction(page, 'Check model');
+  const review = page.getByRole('region', { name: 'Model checks' });
+  await review.getByText(/MissingAmount/).waitFor();
+  const search = review.getByLabel('Filter findings');
+  await search.fill('HIDE_FOREIGN_KEYS');
+  await review.getByRole('button', { name: /Sales\/CustomerID/ }).click();
+  await page.getByRole('heading', { name: 'CustomerID', exact: true }).waitFor();
+  assert.equal(await review.getByText(/MissingAmount/).count(), 0);
+  await search.fill('DAX0002');
+  await review.getByRole('button', { name: /Sales\/Total Sales/ }).click();
+  await page.getByRole('heading', { name: 'Total Sales', exact: true }).waitFor();
+  await replaceEditorText(page, page, 'SUM ( Sales[Amount] )');
+  await review.getByText(/Draft edits are excluded/).waitFor();
+  await page.getByRole('button', { name: 'Apply edits' }).click();
+  await review.getByText('No matching findings').waitFor();
+  assert.equal(await review.getByText(/MissingAmount/).count(), 0);
+  await page.getByText('Unsaved changes', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Close model checks' }).click();
+  await review.waitFor({ state: 'hidden' });
+  assert.equal(await readFile(file, 'utf8'), broken);
+});

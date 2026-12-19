@@ -6,6 +6,7 @@ import {
     ArrowLeft,
     ArrowRight,
     Braces,
+    ListChecks,
     Check,
     ChevronRight,
     Circle,
@@ -29,6 +30,7 @@ import { QueryWorkspace, useQueryTabs } from './QueryWorkspace';
 import { canRefresh, RefreshButton, RefreshReview, useDataRefresh } from './DataRefresh';
 import { RefreshLog, RefreshLogButton } from './RefreshLog';
 import { canPreviewTable, TableData } from './TableData';
+import { ModelChecks } from './ModelChecks';
 import { WorkspaceMode } from './WorkspaceMode';
 import { DeployModel } from './DeployModel';
 import { Editor } from './Editor';
@@ -80,6 +82,8 @@ function App() {
     const nextMode = mode === 'dark' ? 'light' : 'dark';
     const themeLabel = `Switch to ${nextMode} mode`;
     const [tab, setTab] = useState<Tab>('Model');
+    const [checksOpen, setChecksOpen] = useState(false);
+    const canCheck = capabilities.includes('dax.check') || capabilities.includes('bpa.run');
     const [selection, setSelection] = useState<ModelObject>();
     const [trail, setTrail] = useState<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
     const [propertyFocus, setPropertyFocus] = useState<'name' | 'filter'>();
@@ -239,6 +243,11 @@ function App() {
     function go(tab: Tab) {
         if (busyRef.current || (tab !== 'Model' && !leaveBulk())) return;
         setTab(tab);
+    }
+    function toggleChecks() {
+        if (busyRef.current) return;
+        setChecksOpen(tab !== 'Model' || !checksOpen);
+        setTab('Model');
     }
     function toggleMeasure(o: ModelObject) {
         if (busyRef.current || !leaveBulk()) return;
@@ -414,6 +423,11 @@ function App() {
             }
         }
         if (event.altKey || event.ctrlKey === event.metaKey) return;
+        if (!modalOpen && key === 'm' && event.shiftKey && canCheck && !readonly) {
+            event.preventDefault();
+            if (!event.repeat) toggleChecks();
+            return;
+        }
         if (!modalOpen && tab === 'Model' && key === 'enter' && !event.shiftKey && canApply) {
             event.preventDefault();
             if (!event.repeat) void apply();
@@ -600,6 +614,10 @@ function App() {
                     {model.root && <button role="menuitem" disabled={readonly} onClick={() => select(model.root!)}>
                         <ObjectIcon type="Model" />Properties
                     </button>}
+                    {canCheck && <button role="menuitem" disabled={readonly} onClick={toggleChecks}
+                        aria-keyshortcuts="Control+Shift+M Meta+Shift+M" title={navigator.platform.includes('Mac') ? '⇧⌘M' : 'Ctrl+Shift+M'}>
+                        <ListChecks size={15} />{checksOpen && tab === 'Model' ? 'Hide model checks' : 'Check model'}
+                    </button>}
                     <DeployModel session={session} status={status} pending={!!status?.dirty || pendingDraft}
                         capabilities={capabilities} disabled={readonly || configuringWorkspace || dataRefresh.busy}
                         onNotice={setNotice} onWarning={setDeploymentWarning} />
@@ -686,6 +704,9 @@ function App() {
                 </div>
             )}
             <WorkspacePanels settings={panelSettings}
+                bottom={tab === 'Model' && checksOpen && <ModelChecks session={session} status={status}
+                    model={model} capabilities={capabilities} pendingDraft={pendingDraft}
+                    select={select} close={() => setChecksOpen(false)} />}
                 properties={propertiesAvailable ? handle => <Inspector dockHandle={handle}
                     selected={selected}
                     focus={propertyFocus} onFocused={() => setPropertyFocus(undefined)}
