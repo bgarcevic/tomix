@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import tomixIcon from '../../desktop/icons/tomix.svg?no-inline';
 import {
@@ -105,6 +105,7 @@ function App() {
     const canCheck = capabilities.includes('dax.check') || capabilities.includes('bpa.run');
     const [selection, setSelection] = useState<ModelObject>();
     const [trail, setTrail] = useState<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
+    const [cycleTo, setCycleTo] = useState<string>();
     const [propertyFocus, setPropertyFocus] = useState<'name' | 'filter'>();
     const creatingId = useRef('');
     const [bulkIds, setBulkIds] = useState<Set<string>>(new Set());
@@ -196,6 +197,20 @@ function App() {
     useEffect(() => {
         if (tab === 'Queries') setSeenQuery(latestQuery);
     }, [tab, latestQuery]);
+
+    // Keep keyboard navigation usable while the host loads the object. If the
+    // user moves elsewhere during the read, leave their new focus alone.
+    useLayoutEffect(() => {
+        if (cycleTo) document.querySelector<HTMLButtonElement>('.object-tabs [aria-selected=true]')?.focus({ preventScroll: true });
+    }, [cycleTo]);
+    useEffect(() => {
+        if (!cycleTo) return;
+        if (!bulk && tab === 'Model' && cycleTo === selected?.id) {
+            if (detail?.id !== cycleTo) return;
+            if (codeField && document.activeElement?.matches('.object-tabs [aria-selected=true]')) objectTabs.document?.focus();
+        }
+        setCycleTo(undefined);
+    }, [cycleTo, tab, bulk, selected?.id, detail, codeField, objectTabs.document]);
 
     // Choose an existing measure for the initial view. A deleted object can retain its local draft.
     useEffect(() => {
@@ -306,6 +321,7 @@ function App() {
     }
     function select(o: ModelObject, direction?: 'back' | 'forward') {
         if (busyRef.current || !leaveBulk()) return false;
+        setCycleTo(undefined);
         setBulkIds(new Set());
         setPropertyFocus(undefined);
         if (o.id !== selected?.id) {
@@ -441,7 +457,8 @@ function App() {
             if (tab === 'Model' && !bulk && objectTabs.tabs.length > 1 && key === 'tab' && event.ctrlKey && !event.metaKey) {
                 event.preventDefault();
                 event.stopPropagation();
-                select(objectTabs.adjacent(event.shiftKey ? -1 : 1));
+                const next = objectTabs.adjacent(event.shiftKey ? -1 : 1);
+                if (select(next)) setCycleTo(next.id);
                 return;
             }
             if (tab === 'Queries' && key === 'tab' && event.ctrlKey && !event.metaKey) {

@@ -3108,13 +3108,14 @@ test('model tabs keep edited objects, replace previews and retain Monaco undo wi
   await page.keyboard.press('Control+Shift+Tab');
   await active('Total Sales');
   await page.locator('.view-lines').filter({ hasText: '987654321' }).waitFor();
-  await page.locator('.monaco-editor').click();
+  await page.waitForFunction(() => !!document.activeElement?.closest('.monaco-editor'), null, { timeout: 2000 });
   await page.keyboard.press('ControlOrMeta+z');
   await page.locator('.view-lines').filter({ hasText: 'SUM' }).waitFor();
   await page.keyboard.press('ControlOrMeta+y');
   await page.locator('.view-lines').filter({ hasText: '987654321' }).waitFor();
   await page.keyboard.press('Control+Tab');
   await active('Sales');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'tab', null, { timeout: 2000 });
   await row('Customer').dblclick();
   await active('Customer');
   await row('Sales').click();
