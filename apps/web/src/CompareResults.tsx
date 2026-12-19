@@ -3,7 +3,7 @@ import { ArrowRight, Columns2, Pin } from 'lucide-react';
 import { Modal } from './Inspector';
 import { compareGrids, sameCell, type ComparedRow } from './queryComparison';
 import { cellValue } from './queryData';
-import type { QueryRun } from './session';
+import { serverLabel, type QueryRun } from './session';
 import './compare-results.css';
 
 const signed = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero', maximumSignificantDigits: 12 });
@@ -32,7 +32,7 @@ function RunSummary({ run, pinned }: { run: QueryRun; pinned?: boolean }) {
     return <div className="compare-summary">
         <strong>{pinned && <Pin size={13}/>}{pinned ? 'Pinned' : 'Current'} #{run.id}</strong>
         <span>{rows.length.toLocaleString()} {rows.length === 1 ? 'row' : 'rows'}{durationMs != null && ' · ' + durationMs + ' ms'}</span>
-        <small title={target}>{target || 'Unknown connection'}</small>
+        <small title={target}>{[serverLabel(server), database].filter(Boolean).join(' · ') || 'Unknown connection'}</small>
         <details><summary title={run.query}>{run.query.trim().replace(/\s+/g, ' ')}</summary><pre>{run.query}</pre></details>
     </div>;
 }

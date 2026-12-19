@@ -5,7 +5,7 @@ import { CompareResults } from './CompareResults';
 import { ResultTable } from './ResultTable';
 import { TimingSummary } from './QueryTiming';
 import { cellValue, displayRows, origin, serializeRows, type GridView, type GridViews } from './queryData';
-import type { DataTarget, QueryGrid, QueryRun } from './session';
+import { serverLabel, type DataTarget, type QueryGrid, type QueryRun } from './session';
 
 export function ResultGrid({ grid }: { grid: QueryGrid }) {
     return (
@@ -85,7 +85,7 @@ function ResultView({ run, children, openQuery, status, views, actions }: {
         <div className="query-result-meta">
             <strong>Run by {run.client}</strong>
             {status && <span className="old-results" role="status">{status}</span>}
-            <span className="result-target" title={[grid.server, grid.database].filter(Boolean).join(' / ')}>{[grid.server, grid.database].filter(Boolean).join(' / ')}</span>
+            <span className="result-target" title={[grid.server, grid.database].filter(Boolean).join(' / ')}>{[serverLabel(grid.server), grid.database].filter(Boolean).join(' / ')}</span>
             {grid.durationMs != null && <span>{grid.timings && 'Client '}{grid.durationMs} ms</span>}
             {feedback && <span role="status">{feedback}</span>}
             {children}

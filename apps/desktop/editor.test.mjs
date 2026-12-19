@@ -3171,7 +3171,7 @@ test('quick access runs actions on the highlighted object and preserves the sear
 test('a pinned result compares across tabs and retained runs by key, independent of filters and column order', async t => {
   const { page } = await openSample(t, 'qa-fixture');
   await page.getByLabel('Description', { exact: true }).waitFor();
-  const target = { server: 'localhost:53001', database: 'Sales mirror' };
+  const target = { server: 'powerbi://api.powerbi.com/v1.0/myorg/Sample%20workspace', database: 'Sales mirror' };
   let queries = 0;
   await page.routeWebSocket(url => url.pathname === '/ws', socket => {
     const host = socket.connectToServer();
@@ -3201,6 +3201,17 @@ test('a pinned result compares across tabs and retained runs by key, independent
   const button = name => page.getByRole('button', { name, exact: true });
   const comparison = page.getByRole('dialog', { name: 'Compare results' });
   await button('Queries').click();
+  const destination = page.getByRole('group', { name: 'Query connection' });
+  assert.match(await destination.innerText(), /Sample workspace/);
+  assert.match(await destination.innerText(), /Sales mirror/);
+  assert.ok((await destination.getAttribute('title')).includes(target.server));
+  await page.keyboard.press('ControlOrMeta+p');
+  const box = page.getByRole('dialog', { name: 'Quick access' });
+  await box.getByRole('combobox').fill('Customer');
+  await box.getByRole('combobox').press('ControlOrMeta+k');
+  await box.getByRole('option', { name: 'Refresh table', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await button('Run query').click();
   await page.getByRole('cell', { name: 'Oslo', exact: true }).waitFor();
   await page.getByLabel('Filter results').fill('Oslo');

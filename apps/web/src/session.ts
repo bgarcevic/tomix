@@ -21,6 +21,13 @@ export interface DataTarget {
     server: string;
     database: string;
 }
+// Short presentation label only. Requests and connection checks always use the full server string.
+export function serverLabel(server: string) {
+    const name = /^powerbi:\/\/api\.powerbi\.com\/v1\.0\/myorg\/([^/?#]+)\/?$/i.exec(server)?.[1];
+    if (!name) return server;
+    try { return decodeURIComponent(name); } catch { return name; }
+}
+
 export interface Status {
     workspace?: DataTarget;
     dataTarget?: DataTarget;

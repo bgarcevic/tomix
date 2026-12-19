@@ -129,10 +129,10 @@
 }
 .query-connection svg { color: var(--teal); }
 .query-connection > div { min-width: 0; }
-.query-target, .query-result-meta .result-target { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.query-connection strong, .query-target, .query-result-meta .result-target { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .query-target { font-size: 11px; }
 .query-result-meta .result-target { max-width: min(390px, 42%); }
-.query-result-meta select { max-width: min(300px, 38%); font-size: 11px; padding: 4px 8px; }
+.query-results-pane .query-result-meta select { max-width: min(300px, 38%); font-size: 11px; padding: 4px 8px; }
 .query-actions > button[aria-pressed=true] svg { color: var(--teal); }
 .query-connection strong, .query-connection span {
     display: block;
@@ -425,7 +425,7 @@ dialog:has(.profile-review) { width: 570px; }
     .grid-actions > button span { display: none; }
     .grid-actions { gap: 3px; }
     .query-connection { max-width: 34%; }
-    .query-connection:has(:not(.query-target):is(span)) { max-width: 100%; margin-left: 0; }
+    .query-connection:has(span:not(.query-target)) { max-width: 100%; margin-left: 0; }
     .query-actions kbd { display: none; }
 }
 @container query-workspace (max-width: 560px) {

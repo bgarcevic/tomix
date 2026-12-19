@@ -4,7 +4,7 @@ import { CompareProperty } from './CompareProperty';
 import type { Appearance } from './useAppearance';
 import { type AppliedDraft, validDraft } from './drafts';
 import { changedKeys, propertyLabel, type Draft, type Values } from './properties';
-import type { Change, HistoryStep, Status, Snapshot, ModelObject } from './session';
+import { serverLabel, type Change, type HistoryStep, type Status, type Snapshot, type ModelObject } from './session';
 
 function PropertyDiff({ draft, label, mode }: { draft: Draft; label: string; mode: Appearance }) {
     const [compare, setCompare] = useState<string>();
@@ -34,7 +34,7 @@ function PropertyDiff({ draft, label, mode }: { draft: Draft; label: string; mod
 function Destination({ status }: { status: Status }) {
     const remote = !status.canReload;
     const target = status.dataTarget;
-    const primary = remote ? [status.database || target?.database, target?.server].filter(Boolean).join(' · ') : status.model;
+    const primary = remote ? [status.database || target?.database, target?.server || status.model].filter(Boolean).join(' · ') : status.model;
     return <section className="save-destination" aria-label="Save destination">
         <div>
             {remote ? <Database size={15}/> : <FolderOpen size={15}/>}
@@ -43,7 +43,7 @@ function Destination({ status }: { status: Status }) {
         </div>
         {status.workspace && <div>
             <Database size={15}/><strong>Sync to mirror</strong>
-            <span title={status.workspace.server}>{status.workspace.database} · {status.workspace.server}</span>
+            <span title={status.workspace.server}>{serverLabel(status.workspace.server)} / {status.workspace.database}</span>
         </div>}
     </section>;
 }

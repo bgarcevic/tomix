@@ -11,7 +11,7 @@ import { QueryResults } from './QueryResults';
 import type { GridViews } from './queryData';
 import { ToolbarMenu } from './ToolbarMenu';
 import { ProfileReview, type ProfileRequest } from './QueryTiming';
-import type { CompletedQuery, LiveSession, ModelObject, QueryGrid, QueryRun, Status } from './session';
+import { serverLabel, type CompletedQuery, type LiveSession, type ModelObject, type QueryGrid, type QueryRun, type Status } from './session';
 import type { Appearance } from './useAppearance';
 import './query-workspace.css';
 
@@ -360,8 +360,8 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                 <div className="query-connection" role="group" aria-label="Query connection" title={location || hint}>
                     <Database size={15} aria-hidden="true" />
                     <div>
-                        <strong>{status ? connectionLabel : 'Connection'}</strong>
-                        {location && <span className="query-target">{location}</span>}
+                        <strong>{status ? connectionLabel : 'Connection'}{target && ' · ' + serverLabel(target.server)}</strong>
+                        {location && <span className="query-target">{target?.database || location}</span>}
                         {hint && <span>{hint}</span>}
                         {active.maxRows !== 1000 && <span>Limit {active.maxRows.toLocaleString()} rows</span>}
                     </div>
