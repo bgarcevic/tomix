@@ -1,20 +1,51 @@
-import { Check, History, Redo2, Save, Undo2 } from 'lucide-react';
+import { useState } from 'react';
+import { Check, Database, Expand, FolderOpen, History, Redo2, Save, Undo2 } from 'lucide-react';
+import { CompareProperty } from './CompareProperty';
+import type { Appearance } from './useAppearance';
 import { type AppliedDraft, validDraft } from './drafts';
 import { changedKeys, propertyLabel, type Draft, type Values } from './properties';
 import type { Change, HistoryStep, Status, Snapshot, ModelObject } from './session';
 
-function PropertyDiff({ draft }: { draft: Draft }) {
-    return (
-        <>
-            {changedKeys(draft).map((k) => (
-                <div className="diff" key={k}>
-                    <strong>{propertyLabel(k)}</strong>
-                    <del>{draft.base[k] || 'Empty'}</del>
-                    <ins>{draft.values[k] || 'Empty'}</ins>
+function PropertyDiff({ draft, label, mode }: { draft: Draft; label: string; mode: Appearance }) {
+    const [compare, setCompare] = useState<string>();
+    return <>
+        {changedKeys(draft).map(key => {
+            const before = draft.base[key], after = draft.values[key];
+            const canExpand = key.toLowerCase().endsWith('expression') ||
+                [before, after].some(value => value && (value.includes('\n') || value.length > 120));
+            return <div className="diff" key={key}>
+                <div className="title-row">
+                    <strong>{propertyLabel(key)}</strong>
+                    {canExpand && <button className="expand-diff" onClick={() => setCompare(key)}
+                        aria-label={'Compare ' + propertyLabel(key) + ' for ' + draft.object.path}>
+                        <Expand size={13}/>Full comparison
+                    </button>}
                 </div>
-            ))}
-        </>
-    );
+                <div className="diff-pair">
+                    <div><small>Before</small><del>{before || <i>Empty</i>}</del></div>
+                    <div><small>{label}</small><ins>{after || <i>Empty</i>}</ins></div>
+                </div>
+            </div>;
+        })}
+        {compare && <CompareProperty draft={draft} field={compare} label={label} mode={mode} close={() => setCompare(undefined)}/>}
+    </>;
+}
+
+function Destination({ status }: { status: Status }) {
+    const remote = !status.canReload;
+    const target = status.dataTarget;
+    const primary = remote ? [status.database || target?.database, target?.server].filter(Boolean).join(' · ') : status.model;
+    return <section className="save-destination" aria-label="Save destination">
+        <div>
+            {remote ? <Database size={15}/> : <FolderOpen size={15}/>}
+            <strong>{remote ? 'Primary server' : 'Local model'}</strong>
+            <span title={primary}>{primary || 'Connection unavailable'}</span>
+        </div>
+        {status.workspace && <div>
+            <Database size={15}/><strong>Sync to mirror</strong>
+            <span title={status.workspace.server}>{status.workspace.database} · {status.workspace.server}</span>
+        </div>}
+    </section>;
 }
 
 export function DraftConflicts({ draft, live, disabled, resolve }: {
@@ -44,6 +75,7 @@ export function DraftConflicts({ draft, live, disabled, resolve }: {
 }
 
 export function Changes({
+    mode,
     status,
     model,
     select,
@@ -62,6 +94,7 @@ export function Changes({
     redo,
     save,
 }: {
+    mode: Appearance;
     status?: Status;
     model: Snapshot;
     select(object: ModelObject): void;
@@ -94,15 +127,31 @@ export function Changes({
         : multiple ? 'Apply all and save' : drafts.length ? 'Apply and save' : 'Save model';
     return (
         <section className="sheet changes">
-            <div className="breadcrumb">
-                Workspace <span>/</span> Changes
-            </div>
             <div className="page-heading">
-                <div className="heading-icon">
-                    <History />
-                </div>
+                <div className="heading-icon"><History size={20}/></div>
                 <h1>Review changes</h1>
+                <div className="action-row">
+                    <button disabled={!canUndo} title={`Undo (${modifier}Z)`} aria-keyshortcuts="Control+Z Meta+Z" onClick={undo}>
+                        <Undo2 size={15} />
+                        Undo
+                    </button>
+                    <button disabled={!canRedo} title={`Redo (${modifier}Y)`} aria-keyshortcuts="Control+Y Meta+Y Meta+Shift+Z" onClick={redo}>
+                        <Redo2 size={15} />
+                        Redo
+                    </button>
+                    <button
+                        className="primary"
+                        disabled={!canSave}
+                        title={`${saveLabel} (${modifier}S)`}
+                        aria-keyshortcuts="Control+S Meta+S"
+                        onClick={save}
+                    >
+                        <Save size={15} />
+                        {saveLabel}
+                    </button>
+                </div>
             </div>
+            {status && <Destination status={status}/>}
             {drafts.length > 0 && (
                 <section className="draft-review">
                     <div className="title-row">
@@ -111,7 +160,7 @@ export function Changes({
                             {multiple ? 'Apply all to session' : 'Apply to session'}
                         </button>
                     </div>
-                    <p className="hint">Only you can see these drafts. Apply them to share one undo step with this session.</p>
+                    <p className="hint">Drafts are private to this window. Applying shares them in one undo step.</p>
                     {drafts.map(item => {
                         const object = byId.get(item.object.id);
                         return <article key={item.object.id}>
@@ -127,7 +176,7 @@ export function Changes({
                                 This object changed in the session. <button className="change-link" onClick={() => select(object)}>Review conflicts</button>
                             </p>}
                             {!validDraft(item) && <p className="hint">Complete the required fields in the editor.</p>}
-                            <PropertyDiff draft={item} />
+                            <PropertyDiff draft={item} mode={mode} label="Draft" />
                         </article>;
                     })}
                 </section>
@@ -167,7 +216,7 @@ export function Changes({
                                                 <article key={item.object.id}>
                                                     {appliedDrafts[step.transaction].length > 1 && <strong>{item.object.path}</strong>}
                                                     {item.submittedOnly && <small>Submitted values before automatic reference updates</small>}
-                                                    <PropertyDiff draft={item} />
+                                                    <PropertyDiff draft={item} mode={mode} label={item.submittedOnly ? 'Submitted' : 'Applied'} />
                                                 </article>
                                             ))}
                                         </details>
@@ -181,26 +230,6 @@ export function Changes({
                         <span>No edits in this session.</span>
                     </div>
                 )}
-            </div>
-            <div className="action-row">
-                <button disabled={!canUndo} title={`Undo (${modifier}Z)`} aria-keyshortcuts="Control+Z Meta+Z" onClick={undo}>
-                    <Undo2 size={15} />
-                    Undo
-                </button>
-                <button disabled={!canRedo} title={`Redo (${modifier}Y)`} aria-keyshortcuts="Control+Y Meta+Y Meta+Shift+Z" onClick={redo}>
-                    <Redo2 size={15} />
-                    Redo
-                </button>
-                <button
-                    className="primary"
-                    disabled={!canSave}
-                    title={`${saveLabel} (${modifier}S)`}
-                    aria-keyshortcuts="Control+S Meta+S"
-                    onClick={save}
-                >
-                    <Save size={15} />
-                    {saveLabel}
-                </button>
             </div>
         </section>
     );

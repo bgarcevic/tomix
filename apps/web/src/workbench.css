@@ -179,3 +179,68 @@
     .inspector .property-search { margin-inline: 8px; }
     .explorer .search:has([aria-label="Clear search"]) > svg { display: none; }
 }
+
+/* Keep the save target distinct from a session-only apply. */
+.changes { container: changes / inline-size; padding: 18px clamp(16px, 2vw, 32px) 28px; }
+.changes .page-heading {
+    flex-wrap: wrap;
+    margin: 0 0 16px;
+    gap: 10px;
+}
+.changes .heading-icon { width: 32px; height: 32px; border: 0; background: var(--success-surface); border-radius: 7px; }
+.changes h1 { font-size: clamp(20px, 1.8vw, 27px); letter-spacing: -.033em; font-weight: 620; }
+.changes .action-row { margin: 0 0 0 auto; gap: 6px; }
+.changes button { font-size: 12px; }
+.save-destination {
+    margin-bottom: 20px;
+    padding: 11px 14px;
+    background: var(--sidebar);
+    border-radius: 6px;
+    font-size: 12px;
+}
+.save-destination div { display: flex; align-items: baseline; gap: 8px; }
+.save-destination div + div { margin-top: 7px; }
+.save-destination strong { font-weight: 550; min-width: 90px; }
+.save-destination svg { align-self: center; color: var(--teal); }
+.save-destination span { color: var(--muted); overflow-wrap: anywhere; min-width: 0; }
+.changes .draft-review { background: var(--card); padding: 16px; }
+.draft-review .title-row .change-link, .draft-review article .title-row button, .diff .expand-diff {
+    border: 0;
+    background: transparent;
+    padding: 4px 0;
+}
+.draft-review .title-row .change-link { font-size: 13px; font-weight: 600; }
+.draft-review article .title-row button:not(.change-link), .diff .expand-diff { color: var(--muted); }
+.changes .step > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.changes .step-diff { min-width: 0; }
+.diff .title-row { min-height: 23px; margin-bottom: 5px; }
+.diff .expand-diff { gap: 5px; font-size: 11px; }
+.diff-pair, .diff-captions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+.diff-pair > div { display: flex; flex-direction: column; min-width: 0; }
+.diff-pair small, .diff-captions span { margin: 0; color: var(--muted); font-size: 11px; font-weight: 500; }
+.diff-pair :is(del,ins) {
+    flex: 1 0 auto;
+    font: 12px/1.55 'SFMono-Regular', Consolas, monospace;
+    border-radius: 5px;
+    padding: 8px 10px;
+    tab-size: 4;
+}
+.diff-pair i { font-family: inherit; color: var(--muted); }
+@container changes (max-width: 620px) {
+    .diff-pair { grid-template-columns: minmax(0, 1fr); }
+    .changes .action-row { flex-basis: 100%; }
+    .save-destination div { flex-wrap: wrap; }
+}
+dialog:has(.property-comparison) { width: min(1240px, 94vw); max-height: 94vh; }
+dialog:has(.property-comparison) .dialog-title { margin-bottom: 12px; }
+.comparison-tools { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.comparison-tools strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.comparison-tools span { color: var(--muted); margin-left: auto; white-space: nowrap; }
+.comparison-tools button { padding: 5px; }
+.diff-captions { margin: 12px 0 6px; }
+.diff-captions span { display: flex; align-items: center; gap: 6px; }
+.diff-captions span::before { content: '−'; color: var(--danger-ink); background: var(--danger-surface); }
+.diff-captions span + span::before { content: '+'; color: var(--teal); background: var(--success-surface); }
+.diff-captions span::before { font-weight: 700; border-radius: 3px; padding: 1px 5px; }
+.diff-host { max-height: min(61vh, 780px); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+@media (max-width: 845px) { .diff-captions { display: flex; gap: 16px; } }

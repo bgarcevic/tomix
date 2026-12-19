@@ -36,7 +36,7 @@ export function expressionField(detail: Detail) {
     if (detail.type === 'RefreshPolicy' && writable.includes('sourceExpression')) return 'sourceExpression';
     return writable.includes('expression') ? 'expression' : undefined;
 }
-export function expressionLanguage(detail: Detail): 'dax' | 'powerquery' | 'plaintext' {
+export function expressionLanguage(detail: Pick<Detail, 'type' | 'properties'>): 'dax' | 'powerquery' | 'plaintext' {
     if (detail.type === 'Expression')
         return String(detail.properties.kind).toLowerCase() === 'm' ? 'powerquery' : 'plaintext';
     if (detail.type === 'Partition' || detail.type === 'RefreshPolicy') return 'powerquery';

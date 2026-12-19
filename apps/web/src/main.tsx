@@ -1066,7 +1066,7 @@ function App() {
                     />
                 )}
                 {tab === 'Changes' && (
-                    <Changes
+                    <Changes mode={mode}
                         model={model} select={select}
                         status={status}
                         steps={history}
