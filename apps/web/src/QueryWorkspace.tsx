@@ -175,7 +175,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
     const mac = navigator.platform.includes('Mac');
     const remote = status?.canReload === false || !!status?.workspace;
     const target = status?.dataTarget ?? status?.workspace;
-    const location = target ? `${target.server} / ${target.database}`
+    const location = target ? `${target.database} · ${target.server}`
         : remote ? [status?.model, status?.database].filter(Boolean).join(' / ') : undefined;
     const connectionLabel = status?.workspace ? 'Workspace mirror' : remote ? 'Primary server' : 'Local model';
     const statements = useMemo(() => queryStatements(active.text), [active.text]);
@@ -282,7 +282,8 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
         <h1 className="query-sr-only">DAX query</h1>
         <div className="query-tab-bar">
             <div className="query-tabs" role="tablist" aria-label="Query tabs">
-                {tabs.map((tab, index) => <div key={tab.id} className={'query-tab' + (tab.id === active.id ? ' current' : '')}>
+                {tabs.map((tab, index) => <div key={tab.id} className={'query-tab' + (tab.id === active.id ? ' current' : '')}
+                    onAuxClick={event => { if (event.button === 1 && renaming !== tab.id) workspace.close(tab); }}>
                     {renaming === tab.id ? <input autoFocus aria-label="Query tab name" className="tab-name"
                         defaultValue={tab.name} onFocus={event => event.currentTarget.select()}
                         onBlur={event => {
@@ -343,20 +344,24 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                         aria-keyshortcuts={mac ? 'Meta+Alt+Enter' : 'Control+Alt+Enter'}
                         title={mac ? 'Run current statement (⌥⌘Enter)' : 'Run current statement (Ctrl+Alt+Enter)'}
                         onClick={() => run('current')}><ListVideo size={15} />Current</button>}
-                    <button onClick={() => workspace.setBuilding(true)} title={active.spec ? 'Refine the original field choices in a new tab' : 'Build query'}>
-                        <ListPlus size={16} />Build query</button>
-                    <button disabled={!active.text.trim()} onClick={() => void fileAction(true)}><FileDown size={15} />Save query as…</button>
-                    <button disabled={!active.text.trim()} onClick={() => void fileAction(false)}><Copy size={14} />Copy query</button>
-                    <button disabled={!canFormat} onClick={() => void active.document.format()}><AlignLeft size={15} />Format document</button>
+                    <button aria-label="Build query" onClick={() => workspace.setBuilding(true)}
+                        title={active.spec ? 'Refine the original field choices in a new tab' : 'Build query'}>
+                        <ListPlus size={16} /><span>Build query</span></button>
+                    <button disabled={!canFormat} aria-label="Format document" title="Format document"
+                        onClick={() => void active.document.format()}><AlignLeft size={15} /><span>Format</span></button>
+                    <button disabled={!active.text.trim()} aria-label="Save query as…" title="Save query as…"
+                        onClick={() => void fileAction(true)}><FileDown size={15} /><span>Save as…</span></button>
+                    <button disabled={!active.text.trim()} aria-label="Copy query" title="Copy query"
+                        onClick={() => void fileAction(false)}><Copy size={14} /><span>Copy query</span></button>
                     <button aria-pressed={resultsOpen} aria-label={resultsOpen ? 'Hide query results' : 'Show query results'}
                         title={resultsOpen ? 'Hide query results' : 'Show query results'}
-                        onClick={() => panelSettings.change({ resultsOpen: !resultsOpen })}><PanelBottom size={15} />Results</button>
+                        onClick={() => panelSettings.change({ resultsOpen: !resultsOpen })}><PanelBottom size={15} /><span>Results</span></button>
                 </div>
-                <div className="query-connection" role="group" aria-label="Query connection">
+                <div className="query-connection" role="group" aria-label="Query connection" title={location || hint}>
                     <Database size={15} aria-hidden="true" />
                     <div>
                         <strong>{status ? connectionLabel : 'Connection'}</strong>
-                        {location && <span>{location}</span>}
+                        {location && <span className="query-target">{location}</span>}
                         {hint && <span>{hint}</span>}
                         {active.maxRows !== 1000 && <span>Limit {active.maxRows.toLocaleString()} rows</span>}
                     </div>

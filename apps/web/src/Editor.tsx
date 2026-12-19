@@ -516,7 +516,7 @@ export function Editor({
             {activeLanguage && (
                 <div className="formula-tools">
                     <span role="status">{formatError || lintMessage}</span>
-                    {!queryMode && <button type="button" disabled={readOnly || !canFormat || !value.trim()} onClick={format}>
+                    {!editorDocument && <button type="button" disabled={readOnly || !canFormat || !value.trim()} onClick={format}>
                         Format document
                     </button>}
                 </div>

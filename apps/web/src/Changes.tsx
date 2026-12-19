@@ -24,7 +24,7 @@ export function DraftConflicts({ draft, live, disabled, resolve }: {
     resolve(draft: Draft, key: string, current: string | undefined, keepEdit: boolean): void;
 }) {
     return <section className="draft-conflicts" aria-label="Conflicting edits">
-        <h2>This object changed while you were editing</h2>
+        <h2>Object changed in session</h2>
         {changedKeys(draft).filter(key => draft.base[key] !== live[key]).map(key =>
             <article key={key}>
                 <h3>{propertyLabel(key)}</h3>

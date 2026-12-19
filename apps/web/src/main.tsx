@@ -6,6 +6,7 @@ import {
     ArrowLeft,
     ArrowRight,
     Braces,
+    AlignLeft,
     Pin,
     ListChecks,
     Check,
@@ -141,9 +142,10 @@ function App() {
     const leftPanel = panelSettings.panels.explorerRight ? 'properties' : 'explorer';
     const rightPanel = leftPanel === 'explorer' ? 'properties' : 'explorer';
     const draft = selected && drafts.get(selected.id);
+    const changes = draft ? changedKeys(draft) : [];
     const properties = detail && valuesOf(detail);
     const values = draft
-        ? { ...properties, ...Object.fromEntries(changedKeys(draft).map((k) => [k, draft.values[k]])) }
+        ? { ...properties, ...Object.fromEntries(changes.map((k) => [k, draft.values[k]])) }
         : properties;
     const conflict = draft && properties && conflicting(draft, properties);
     const codeField = detail && expressionField(detail);
@@ -329,6 +331,9 @@ function App() {
         if (!select(object)) return;
         if (object.type !== 'Model' && !panelSettings.panels.propertiesOpen) panelSettings.change({ propertiesOpen: true });
         setPropertyFocus(focus);
+    }
+    function revert(field: string) {
+        if (draft && properties && !readonly) resolveField(draft, field, properties[field], false);
     }
     function edit(field: string, value: string) {
         if (
@@ -752,11 +757,12 @@ function App() {
                 </ToolbarMenu>
                 <button className="quick-trigger" title={navigator.platform.includes('Mac') ? 'Quick access (⌘P) · Actions (⇧⌘P)' : 'Quick access (Ctrl+P) · Actions (Ctrl+Shift+P)'}
                     aria-label="Quick access" aria-keyshortcuts="Control+P Meta+P" onClick={() => setQuick('Objects')}>
-                    <Search size={16} />
+                    <Search size={15} />
+                    <span className="model-title" title={status?.canReload === false ? modelName : status?.model}>
+                        {modelName}
+                    </span>
+                    <kbd aria-hidden="true">{navigator.platform.includes('Mac') ? '⌘P' : 'Ctrl+P'}</kbd>
                 </button>
-                <span className="model-title" title={status?.canReload === false ? modelName : status?.model}>
-                    {modelName}
-                </span>
                 <nav aria-label="Workspace">
                     {(['Model', 'Queries', 'Changes'] as const).map((name, i) => {
                         const Icon = [Layers3, SquareTerminal, GitPullRequest][i];
@@ -801,9 +807,10 @@ function App() {
                     >
                         <Undo2 size={17} />
                     </button>
-                    <button className="primary" onClick={() => go('Changes')}>
+                    <button className={'model-review' + ((pending.length || status?.dirty) && tab !== 'Changes' ? ' primary' : '')}
+                        aria-label="Review & save" title="Review draft and session changes" onClick={() => go('Changes')}>
                         <Save size={15} />
-                        Review &amp; save
+                        <span>Review &amp; save</span>
                     </button>
                 </div>
             </header>
@@ -841,7 +848,7 @@ function App() {
                     selected={selected}
                     focus={propertyFocus} onFocused={() => setPropertyFocus(undefined)}
                     detail={detail}
-                    values={values}
+                    values={values} changed={changes} revert={revert}
                     edit={edit}
                     remove={() => {
                         if (pending.length)
@@ -913,28 +920,51 @@ function App() {
                                             : inspectingModel ? modelName : values?.displayFolder || selected.type}
                                     </div>
                                     <div className="page-heading">
-                                        <div className="heading-icon">
-                                            <ObjectIcon type={selected.type} size={24} />
+                                        <div className="object-title">
+                                            <div className="heading-icon"><ObjectIcon type={selected.type} size={20}/></div>
+                                            <h1>{inspectingModel ? 'Properties' : selected.name}</h1>
+                                            {!objectTabs.visible && <button className="keep-tab" disabled={readonly}
+                                                aria-label={'Keep open ' + selected.name} title="Keep open in a tab"
+                                                onClick={() => objectTabs.keep(selected)}><Pin size={16}/></button>}
                                         </div>
-                                        <h1>{inspectingModel ? 'Properties' : selected.name}</h1>
-                                        {!objectTabs.visible && <button className="keep-tab" disabled={readonly}
-                                            aria-label={'Keep open ' + selected.name} title="Keep open in a tab"
-                                            onClick={() => objectTabs.keep(selected)}><Pin size={16}/></button>}
+                                        {draft ? <div className="action-row">
+                                            <button className="discard-draft" onClick={() => {
+                                                removeDrafts([draft]);
+                                                setRevision(v => v + 1);
+                                            }} disabled={busy} aria-label="Discard draft" title="Discard this object's draft">
+                                                <RotateCcw size={14}/><span>Discard draft</span>
+                                            </button>
+                                            {measure && <button disabled={readonly || !values?.expression?.trim()}
+                                                title="Open a query-only measure definition without applying your edits"
+                                                onClick={() => testMeasure(selected)}>
+                                                <Play size={14}/>Test draft
+                                            </button>}
+                                            <button className="primary" disabled={!canApply} onClick={() => void apply([draft])}
+                                                title={navigator.platform.includes('Mac') ? 'Apply to session (⌘Enter)' : 'Apply to session (Ctrl+Enter)'}>
+                                                <Check size={15}/>Apply edits
+                                            </button>
+                                        </div> : measure && <button className="primary test-measure" disabled={readonly}
+                                            title="Open a DAX query for this measure" onClick={() => testMeasure(selected)}>
+                                            <Play size={14}/>Test measure
+                                        </button>}
                                     </div>
                                     {conflict && draft && properties &&
                                         <DraftConflicts draft={draft} live={properties} disabled={readonly} resolve={resolveField} />}
                                     {owner && detail && <ColumnMetadata detail={detail} values={values} />}
                                     {inspectingModel && <Inspector selected={selected} detail={detail} values={values}
+                                        changed={changes} revert={revert}
                                         focus={propertyFocus} onFocused={() => setPropertyFocus(undefined)}
                                         edit={edit} disabled={readonly} />}
                                     {codeField && (
-                                        <div className="editor-card">
+                                        <div className={'editor-card' + (measure ? ' measure-editor' : '')}>
                                             <div className="editor-label">
-                                                <span>
-                                                    <Braces size={15} />
-                                                    {propertyLabel(codeField!)}
-                                                </span>
-                                                <small>{languageLabel}</small>
+                                                <span><Braces size={15}/>{propertyLabel(codeField)}<small>{languageLabel}</small></span>
+                                                {changes.includes(codeField) && <button className="revert-code" disabled={readonly}
+                                                    aria-label={'Revert ' + propertyLabel(codeField)} title="Restore the expression from this session"
+                                                    onClick={() => revert(codeField)}><RotateCcw size={13}/>Revert</button>}
+                                                {language !== 'plaintext' && <button aria-label="Format document" title="Format document"
+                                                    disabled={readonly || !capabilities.includes('dax.format') || !values?.[codeField]?.trim()}
+                                                    onClick={() => void objectTabs.document?.format()}><AlignLeft size={14}/>Format</button>}
                                             </div>
                                             {values ? (
                                                 <Editor
@@ -962,55 +992,6 @@ function App() {
                                     {selected.type === 'Relationship' && detail &&
                                         <RelationshipDetail selected={selected} values={values} detail={detail}
                                             session={session} version={status?.version} objects={model.objects} select={select} />}
-                                    {(draft || codeField || measure) && (
-                                        <div className="action-row">
-                                            {draft ? (
-                                                <>
-                                                    <button
-                                                        className="primary"
-                                                        disabled={!canApply}
-                                                        onClick={() => void apply([draft])}
-                                                    >
-                                                        <Check size={15} />
-                                                        Apply edits
-                                                    </button>
-                                                    {measure && <button disabled={readonly || !values?.expression?.trim()}
-                                                        title="Open a query-only measure definition without applying your edits"
-                                                        onClick={() => testMeasure(selected)}>
-                                                        <Play size={14} />Test draft
-                                                    </button>}
-                                                    <button
-                                                        onClick={() => {
-                                                            removeDrafts([draft]);
-                                                            setRevision((v) => v + 1);
-                                                        }}
-                                                        disabled={busy}
-                                                    >
-                                                        <RotateCcw size={14} />
-                                                        Discard draft
-                                                    </button>
-                                                </>
-                                            ) : measure ? (
-                                                <button
-                                                    className="primary"
-                                                    disabled={readonly}
-                                                    onClick={() => testMeasure(selected)}
-                                                >
-                                                    <Play size={14} />
-                                                    Test measure
-                                                </button>
-                                            ) : null}
-                                            <span className="edit-status">
-                                                {draft
-                                                    ? conflict
-                                                        ? 'Object changed in session'
-                                                        : 'Unapplied draft'
-                                                    : status?.dirty
-                                                      ? 'Unsaved session'
-                                                      : 'Saved definition'}
-                                            </span>
-                                        </div>
-                                    )}
                                     {measure && (
                                         <DependencyPanel
                                             name={selected.name}

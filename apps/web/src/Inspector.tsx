@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { type LucideIcon, ChevronRight, GitBranch, ListTree, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { type LucideIcon, ChevronRight, GitBranch, ListTree, RotateCcw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { DependencyGraph } from './DependencyGraph';
 import { ObjectIcon } from './Explorer';
 import { canRemove, objectLabel } from './CreateObject';
@@ -105,6 +105,8 @@ export function Inspector({
     selected,
     detail,
     values,
+    changed,
+    revert,
     edit,
     remove,
     disabled,
@@ -115,6 +117,8 @@ export function Inspector({
     selected?: ModelObject;
     detail?: Detail;
     values?: Values;
+    changed: string[];
+    revert(field: string): void;
     edit(field: string, value: string): void;
     remove?(): void;
     disabled: boolean;
@@ -168,18 +172,19 @@ export function Inspector({
                   && ((value !== '' && value != null) || (isModel && ['culture', 'collation'].includes(key))),
           )
         : [];
-    const field = (key: string) =>
-        detail &&
-        values && (
-            <PropertyInput
-                key={key}
-                field={key}
-                detail={detail}
-                value={values[key] ?? ''}
-                edit={edit}
-                disabled={disabled}
-            />
-        );
+    function field(key: string) {
+        if (!detail || !values) return null;
+        const modified = changed.includes(key);
+        return <div key={key} className="property-field" data-modified={modified || undefined}>
+            <PropertyInput field={key} detail={detail} value={values[key] ?? ''} edit={edit} disabled={disabled}/>
+            {modified && <button className="revert-field" disabled={disabled} aria-label={'Revert ' + propertyLabel(key)}
+                title="Restore the session value for this property"
+                onClick={event => {
+                    event.currentTarget.parentElement?.querySelector<HTMLElement>('input, textarea, select')?.focus();
+                    revert(key);
+                }}><RotateCcw size={13}/></button>}
+        </div>;
+    }
     return (
         <aside ref={container} className={'inspector' + (isModel ? ' model-properties' : '')} aria-label={isModel ? 'Model settings' : 'Object properties'}>
             {!isModel && <div className="inspector-title">

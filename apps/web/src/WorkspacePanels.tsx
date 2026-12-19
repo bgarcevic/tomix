@@ -54,7 +54,7 @@ export function WorkspacePanels({ explorer, properties, children, settings, bott
     }
     const left = panels.explorerRight ? 'properties' : 'explorer';
     const rightSide = left === 'properties' ? 'explorer' : 'properties';
-    const divider = (side: Side) => visible[side] && <Separator key={side + '-divider'} className="panel-divider"
+    const divider = (side: Side) => visible[side] && <Separator key={side + '-divider'} className={right(side) ? 'panel-divider right' : 'panel-divider'}
         aria-label={'Resize ' + names[side]} />;
     return <main className="workspace">
         <Group orientation="horizontal" defaultLayout={widths} onLayoutChanged={(layout, meta) => {

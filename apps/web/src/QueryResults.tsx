@@ -76,16 +76,16 @@ function ResultView({ run, children, openQuery, status, views, actions }: {
                     <input type="search" aria-label="Filter results" placeholder="Filter results"
                         value={filter} onChange={event => updateView({ filter: event.target.value, page: 0, scroll: origin() })} />
                 </label>
-                <button disabled={!rows.length} title="Copy visible rows with column headers"
-                    onClick={() => void copy(serializeRows(grid, rows, 'tsv'), 'Copied with headers')}><Copy size={14} />Copy rows</button>
-                <button disabled={!rows.length} title="Export filtered rows with headers, in display order"
-                    onClick={() => void saveResults()}><Download size={14} />Export CSV</button>
+                <button disabled={!rows.length} aria-label="Copy rows" title="Copy visible rows with column headers"
+                    onClick={() => void copy(serializeRows(grid, rows, 'tsv'), 'Copied with headers')}><Copy size={14} /><span>Copy rows</span></button>
+                <button disabled={!rows.length} aria-label="Export CSV" title="Export filtered rows with headers, in display order"
+                    onClick={() => void saveResults()}><Download size={14} /><span>Export CSV</span></button>
             </div>
         </div>
         <div className="query-result-meta">
             <strong>Run by {run.client}</strong>
             {status && <span className="old-results" role="status">{status}</span>}
-            <span>{[grid.server, grid.database].filter(Boolean).join(' / ')}</span>
+            <span className="result-target" title={[grid.server, grid.database].filter(Boolean).join(' / ')}>{[grid.server, grid.database].filter(Boolean).join(' / ')}</span>
             {grid.durationMs != null && <span>{grid.timings && 'Client '}{grid.durationMs} ms</span>}
             {feedback && <span role="status">{feedback}</span>}
             {children}
