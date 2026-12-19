@@ -1,10 +1,12 @@
 import { Group, Panel, Separator } from 'react-resizable-panels';
 import type { PanelSettings } from './panelPreferences';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { AlignLeft, Copy, Database, FileCode2, FileDown, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
+import { AlignLeft, Copy, Database, ListPlus, FileCode2, FileDown, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
 import { Editor, QueryDocument } from './Editor';
 import { queryStatements, type QueryStatement } from './queryScript';
 import { copyQuery, saveQueryAs } from './queryFiles';
+import { QueryBuilder } from './QueryBuilder';
+import type { QuerySpec } from './buildDax';
 import { QueryResults } from './QueryResults';
 import type { CompletedQuery, LiveSession, ModelObject, QueryGrid, QueryRun, Status } from './session';
 import type { Appearance } from './useAppearance';
@@ -16,6 +18,7 @@ interface QueryTab {
     document: QueryDocument;
     text: string;
     savedText: string;
+    spec?: QuerySpec;
     running?: { current: number; total: number };
     batch?: QueryRun[];
     resultId?: number;
@@ -29,6 +32,7 @@ function createTab(id: number, text: string, name = `Query ${id}`): QueryTab {
 
 export function useQueryTabs() {
     const [tabs, setTabs] = useState<QueryTab[]>(() => [createTab(1, 'EVALUATE\nROW("Result", 1)')]);
+    const [building, setBuilding] = useState(false);
     const [activeId, setActiveId] = useState(1);
     const sequence = useRef(1);
     const newTab = useRef<number | null>(null);
@@ -54,8 +58,10 @@ export function useQueryTabs() {
         active.document.focus();
     }, [activeId, active.document]);
 
-    function add(text = '', name?: string) {
-        const tab = createTab(++sequence.current, text, name);
+    function add(text = '', name?: string, spec?: QuerySpec) {
+        const id = ++sequence.current;
+        const tab = createTab(id, text, spec ? 'Built query ' + id : name);
+        tab.spec = spec;
         newTab.current = tab.id;
         setTabs(previous => [...previous, tab]);
         setActiveId(tab.id);
@@ -103,7 +109,7 @@ export function useQueryTabs() {
     }
 
     return {
-        active, tabs, select: setActiveId, add, close, update, run,
+        active, tabs, select: setActiveId, add, close, update, run, building, setBuilding,
         cancel: () => requests.current.get(activeId)?.abort(),
         unsaved: tabs.some(tab => tab.text !== tab.savedText),
     };
@@ -204,6 +210,11 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
     }
 
     return <section className="query-workspace" aria-label="DAX query workspace">
+        {workspace.building && <QueryBuilder objects={objects} initial={active.spec}
+            close={() => workspace.setBuilding(false)} open={(text, spec) => {
+                workspace.setBuilding(false);
+                workspace.add(text, undefined, spec);
+            }} />}
         <h1 className="query-sr-only">DAX query</h1>
         <div className="query-tab-bar">
             <div className="query-tabs" role="tablist" aria-label="Query tabs">
@@ -235,6 +246,8 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                             aria-keyshortcuts={mac ? 'Meta+Enter' : 'Control+Enter'}
                             title={`Run selection or script (${mac ? '⌘' : 'Ctrl+'}Enter) · Run all (${mac ? '⇧⌘' : 'Ctrl+Shift+'}Enter) · Separate queries with ;`}>
                             <Play size={14} />{runLabel}<kbd>{mac ? '⌘↵' : 'Ctrl+↵'}</kbd></button>}
+                    <button onClick={() => workspace.setBuilding(true)} title={active.spec ? 'Refine the original field choices in a new tab' : 'Build query'}>
+                        <ListPlus size={16} />Build query</button>
                     <button disabled={!active.text.trim()} onClick={() => void fileAction(true)}><FileDown size={15} />Save query as…</button>
                     <button disabled={!active.text.trim()} onClick={() => void fileAction(false)}><Copy size={14} />Copy query</button>
                     <button disabled={!canFormat} onClick={() => void active.document.format()}><AlignLeft size={15} />Format document</button>

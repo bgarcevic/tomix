@@ -1,10 +1,10 @@
 import type { ModelObject } from './session';
 
-export function searchObjects(objects: ModelObject[], search: string) {
+export function searchObjects<T extends ModelObject>(objects: T[], search: string) {
     const term = search.trim().toLowerCase();
     if (!term) return objects;
     const words = term.split(/\s+/);
-    const matches: { object: ModelObject; score: number }[] = [];
+    const matches: { object: T; score: number }[] = [];
     for (const object of objects) {
         const name = object.name.toLowerCase();
         const path = object.path.toLowerCase();
