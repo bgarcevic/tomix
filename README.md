@@ -101,6 +101,12 @@ Desktop release archives bundle the editor, Electron, and the .NET backend.
 Choose the `tomix-desktop-` download for your OS and processor. macOS and Windows
 use ZIP files, and Linux uses a `.tar.gz` archive. [Desktop installation](docs/getting-started/installation.md#desktop-editor)
 
+Follow the [desktop walkthrough](docs/getting-started/desktop-editor.md) to
+try a draft measure, build a query and review a model. Press **?** outside an
+input to find shortcuts or **Ctrl+P** (**⌘P** on Mac) for **Quick access**.
+The welcome screen remembers up to eight local paths on this device. Turn off
+**Remember local models** to clear and disable that list.
+
 The Electron app opens a Tomix live session in a model editor. Select an object
 to edit its writable properties. Browse **Relationships** and **Shared expressions**
 in their own explorer groups. Use **New object** to add a table, column, relationship
@@ -113,7 +119,10 @@ the dropdowns. Local files list known levels for their model type. A live
 connection shows the current level and the upgrades advertised by its server.
 You can also edit settings such as culture and parallelism.
 The culture and collation of a populated live database appear as read-only.
-Apply these edits to the shared session and use **Review & save** to persist them.
+Move between objects without losing your private drafts. Use **Review & save**
+to compare values, resolve conflicts and apply several drafts in one undo step.
+**Model → Check model** checks the shared session for DAX and best practice
+findings. Apply your drafts to include them.
 Use **Ctrl+Space** for completions, **Format document** to format the current draft, and
 the inline syntax diagnostics to find errors as you type. In DAX and M, typing
 `(` inserts `()` with the cursor inside. Typing `)` steps over the closing
@@ -124,13 +133,21 @@ Linux to toggle line comments. Review and undo edits before saving.
 Open **Queries** and use **+** for a new DAX query tab. Each tab keeps its text,
 cursor, undo history, and results when you switch tabs or return to **Model editor**.
 The toolbar lets you run or cancel a query, copy its text, format DAX, and export
-a `.dax` file with **Save query as…**.
+a `.dax` file with **Save query as…**. Use **Build query** to choose columns,
+measures and filters. Separate statements with a semicolon for multiple result
+grids. **Run options** sets the row limit or runs one statement with optional
+server timings. Sort, filter, select or export the returned rows. For a breakdown
+of saved model size, choose **Model → Storage metrics**.
 
 | Action | macOS | Windows / Linux |
 |---|---|---|
 | Open another model | ⌘+O | Ctrl+O |
 | Close the current model | ⌘+W | Ctrl+W |
-| Run the active query | ⌘+Enter | Ctrl+Enter |
+| Create a query tab | ⌘+T | Ctrl+T |
+| Open a DAX file | ⇧⌘O | Ctrl+Shift+O |
+| Run selection or script | ⌘+Enter | Ctrl+Enter |
+| Run current statement | ⌥⌘Enter | Ctrl+Alt+Enter |
+| Run whole script | ⇧⌘Enter | Ctrl+Shift+Enter |
 | Undo | ⌘+Z | Ctrl+Z |
 | Redo | ⌘+Y | Ctrl+Y |
 | Save the model and sync its configured mirror | ⌘+S or Ctrl+S | Ctrl+S |
@@ -140,8 +157,9 @@ a text field to undo or redo a model change.
 
 An agent using `tx mcp` can join the same model with `session_open` and call
 `query_run` against its saved remote model or workspace mirror. Open **Queries**
-to see who ran each query, its text, and its results. The window keeps the latest
-ten completed runs while open. Incoming results preserve the query you are editing.
+to see who ran each query, its text and its results. **History** searches up to
+100 recent queries in memory. The window keeps ten recent grids plus each open
+tab's latest script results. Incoming results preserve the query you are editing.
 
 In the explorer, right-click a table, open its **⋯** menu, or focus the table
 and press **Shift+F10**. **New measure** starts a measure in that table.

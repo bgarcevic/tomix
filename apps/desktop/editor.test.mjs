@@ -653,7 +653,13 @@ for (const mode of ['primary', 'mirror']) {
     const customer = button('Customer');
     await customer.click({ button: 'right' });
     const customerActions = page.getByRole('menu', { name: 'Actions for Customer', exact: true });
-    assert.ok(await customerActions.getByRole('menuitem', { name: 'New measure' }).isDisabled());
+    // A draft on Sales should survive working on a different table.
+    await customerActions.getByRole('menuitem', { name: 'New measure' }).click();
+    const create = page.getByRole('dialog', { name: 'New measure' });
+    assert.equal(await create.getByLabel('Table').locator('option:checked').innerText(), 'Customer');
+    await create.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(await description.inputValue(), 'Unapplied table description');
+    await customer.click({ button: 'right' });
     await customerActions.getByRole('menuitem', { name: 'Preview data' }).click();
     const preview = page.getByRole('dialog', { name: 'Preview data · Customer', exact: true });
     await preview.getByRole('cell', { name: 'Ada', exact: true }).waitFor();
@@ -2986,4 +2992,30 @@ test('keyboard reference is searchable, protects typing and opens from Help, act
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Model editor', exact: true }).click();
   assert.ok((await description.inputValue()).includes('?'));
+});
+
+test('creating a measure leaves the draft on another table private and editable', async t => {
+  const { page, model } = await openSample(t, 'qa-fixture');
+  const selectTable = name => page.locator('.table-row').getByRole('button', { name, exact: true });
+  await page.getByLabel('Description', { exact: true }).waitFor();
+  await selectTable('Sales').click();
+  await page.getByRole('heading', { name: 'Table data' }).waitFor();
+  const description = page.getByLabel('Description', { exact: true });
+  await description.fill('Sales review pending');
+  await selectTable('Customer').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'New measure' }).click();
+  const create = page.getByRole('dialog', { name: 'New measure' });
+  await create.getByLabel('Name', { exact: true }).fill('Distinct customers');
+  await replaceEditorText(page, create, "DISTINCTCOUNT('Customer'[CustomerID])");
+  await create.getByRole('button', { name: 'Create measure' }).click();
+  await page.getByRole('heading', { name: 'Distinct customers' }).waitFor();
+  await page.keyboard.press('ControlOrMeta+s');
+  await page.locator('.draft-review').getByText('Sales review pending').waitFor();
+  assert.doesNotMatch(await readFile(join(model, 'tables', 'Customer.tmdl'), 'utf8'), /Distinct customers/);
+  assert.doesNotMatch(await readFile(join(model, 'tables', 'Sales.tmdl'), 'utf8'), /Sales review pending/);
+  await selectTable('Sales').click();
+  await page.getByRole('heading', { name: 'Table data' }).waitFor();
+  assert.equal(await description.inputValue(), 'Sales review pending');
+  await page.getByRole('button', { name: 'Discard draft', exact: true }).click();
+  assert.notEqual(await description.inputValue(), 'Sales review pending');
 });

@@ -52,6 +52,9 @@ installed CLI.
 The current macOS preview uses ad hoc signing and has no Apple notarization.
 Windows preview executables ship without a Tomix publisher signature.
 
+Follow the [desktop walkthrough](desktop-editor.md) to try a measure draft,
+build a DAX query and check the model.
+
 ## From source
 
 You need the .NET 10 SDK:

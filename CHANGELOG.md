@@ -31,6 +31,10 @@ and the API surface that major versions protect.
 - The desktop query builder generates editable DAX from columns, measures and
   filters. Open a `.dax` file, run the statement under the cursor, search the
   session's query history, and sort or export filtered results to CSV.
+  Select ranges to copy with optional headers and inspect numeric totals.
+  Query tabs remember the grid filter, sort order, column widths and page.
+- **Help → Keyboard Shortcuts** lists shortcuts for the current platform.
+  Create a query with **Ctrl+T** (macOS **⌘T**) and cycle tabs with **Ctrl+Tab**.
 - Use **Ctrl+P** (macOS **⌘P**) to find objects, actions and query history.
   Drop a local model on the welcome screen or reopen it from an optional
   list of recent local models.
