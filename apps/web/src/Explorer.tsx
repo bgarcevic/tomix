@@ -22,7 +22,7 @@ import {
     X,
 } from 'lucide-react';
 import type { ModelObject } from './session';
-import { ExplorerMenu, type TableAction, type TableActionAvailability, type MenuAnchor, type ObjectAction } from './ExplorerMenu';
+import { ExplorerMenu, type ObjectCommand, type MenuAnchor, type ObjectAction } from './ExplorerMenu';
 export type { TableAction } from './ExplorerMenu';
 
 const modelGroup: Record<string, string> = {
@@ -72,11 +72,9 @@ export function Explorer({
     objects,
     selected,
     select,
-    tableActions,
-    onTableAction,
+    commandsFor,
     onObjectAction,
     drafts,
-    kept,
     newObject,
     disabled,
     bulkIds,
@@ -88,11 +86,9 @@ export function Explorer({
     objects: ModelObject[];
     selected?: ModelObject;
     select(o: ModelObject): void;
-    tableActions(table: ModelObject): TableActionAvailability;
-    kept(id: string): boolean;
+    commandsFor(object: ModelObject): ObjectCommand[];
     drafts: ReadonlyMap<string, unknown>;
     onObjectAction(action: ObjectAction, object: ModelObject): void;
-    onTableAction(action: TableAction, table: ModelObject): void;
     newObject(): void;
     disabled: boolean;
     bulkIds?: Set<string>;
@@ -457,9 +453,8 @@ export function Explorer({
                     </>
                 )}
             </div>
-            {menu && menuObject && !disabled && <ExplorerMenu anchor={menu} kept={kept(menuObject.id)} object={menuObject} hasDraft={drafts.has(menuObject.id)}
-                available={menuObject.type === 'Table' ? tableActions(menuObject) : undefined}
-                query={!!insertReference} onObjectAction={onObjectAction} close={closeMenu} perform={onTableAction} />}
+            {menu && menuObject && !disabled && <ExplorerMenu anchor={menu} object={menuObject}
+                commands={commandsFor(menuObject)} close={closeMenu} />}
         </aside>
     );
 }

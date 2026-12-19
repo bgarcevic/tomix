@@ -51,7 +51,7 @@ import { tablePath } from './session';
 import { copyQuery } from './queryFiles';
 import { countQuery, daxReference, distinctQuery, measureQuery, previewQuery } from './daxQueries';
 import { ColumnWorkspace, ColumnMetadata } from './ColumnWorkspace';
-import type { TableAction, ObjectAction } from './ExplorerMenu';
+import { objectCommands, type TableAction, type ObjectAction } from './ExplorerMenu';
 import { ModelFileMenu } from './ModelFileMenu';
 import { ToolbarMenu } from './ToolbarMenu';
 import { DependencyPanel, Inspector, Modal } from './Inspector';
@@ -635,6 +635,13 @@ function App() {
             openTest(valuesOf(current).expression);
         });
     }
+    function commandsFor(object: ModelObject) {
+        return readonly ? [] : objectCommands(object, {
+            query: tab === 'Queries', kept: objectTabs.kept(object.id), hasDraft: drafts.has(object.id),
+            available: object.type === 'Table' ? tableActions(object) : undefined,
+            onObjectAction, onTableAction,
+        });
+    }
     function onObjectAction(action: ObjectAction, object: ModelObject) {
         if (readonly) return;
         const reference = daxReference(object, model.objects);
@@ -856,10 +863,8 @@ function App() {
                     selected={selected}
                     select={select}
                     drafts={drafts}
-                    kept={objectTabs.kept}
+                    commandsFor={commandsFor}
                     onObjectAction={onObjectAction}
-                    tableActions={tableActions}
-                    onTableAction={onTableAction}
                     newObject={() => newObject()}
                     disabled={readonly}
                     bulkIds={bulkIds}
@@ -1110,7 +1115,7 @@ function App() {
             </Modal>}
             {shortcuts && <KeyboardShortcuts close={() => setShortcuts(false)} />}
             {quick && <QuickAccess initial={quick} objects={model.root ? [model.root, ...model.objects] : model.objects}
-                recentIds={trail.back} log={queryLog} actions={actions()} navigate={select} close={() => setQuick(undefined)}
+                commandsFor={commandsFor} recentIds={trail.back} log={queryLog} actions={actions()} navigate={select} close={() => setQuick(undefined)}
                 openQuery={item => {
                     if (!leaveBulk()) return;
                     const run = queryRuns.find(run => run.id === item.id);

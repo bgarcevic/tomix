@@ -58,3 +58,27 @@
     .query-tab-bar .query-history span { display: none; }
     .topbar .quick-trigger { padding: 4px; }
 }
+
+.quick-context {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--teal);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 18px 12px;
+    border-bottom: 1px solid var(--line);
+}
+.quick-context span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.quick-entry { display: flex; align-items: center; position: relative; }
+#quick-list .quick-entry:has(.entry-actions) [role=option] { padding-right: 48px; }
+.quick-entry .entry-actions {
+    position: absolute;
+    right: 9px;
+    color: var(--muted);
+    padding: 6px;
+}
+.quick-entry [aria-selected=true] + .entry-actions { color: var(--selection-ink); }
+.quick-entry .entry-actions:enabled:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.quick-keys button { font-size: 11px; font-weight: 500; padding: 3px 6px; color: var(--ink); }
+.quick-keys kbd { border: 1px solid var(--line); padding: 1px 5px; background: var(--card); border-radius: 4px; }

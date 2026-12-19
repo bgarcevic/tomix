@@ -14,6 +14,7 @@ export function KeyboardShortcuts({ close }: { close(): void }) {
         { title: 'Workspace', rows: [
             ['Quick access', mod + 'P'],
             ['Find an action', shift + 'P'],
+            ['Actions on a Quick access result', mod + 'K'],
             ['Search the explorer', mod + 'K'],
             ['Toggle the explorer', shift + 'S'],
             ['Keyboard shortcuts', '?'],

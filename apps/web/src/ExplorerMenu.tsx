@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
+import { Fragment, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { Calculator, Copy, Hash, PencilLine, Pin, RefreshCw, SlidersHorizontal, SquareTerminal, Table2, TextCursorInput } from 'lucide-react';
 import { canInsertReference, previewLimit } from './daxQueries';
 import type { ModelObject } from './session';
@@ -26,16 +26,51 @@ export interface MenuAnchor {
     above: number;
 }
 
-export function ExplorerMenu({ anchor, object, available, close, perform, onObjectAction, query, hasDraft, kept }: {
-    anchor: MenuAnchor;
-    object: ModelObject;
+export interface ObjectCommand {
+    label: string;
+    Icon: typeof Copy;
+    disabled?: boolean;
+    divider?: boolean;
+    execute(): void;
+}
+
+// Explorer and Quick access share both the commands and the availability rules.
+export function objectCommands(object: ModelObject, context: {
     query: boolean;
     hasDraft: boolean;
     kept: boolean;
-    onObjectAction(action: ObjectAction, object: ModelObject): void;
     available?: TableActionAvailability;
+    onTableAction(action: TableAction, table: ModelObject): void;
+    onObjectAction(action: ObjectAction, object: ModelObject): void;
+}) {
+    const commands: ObjectCommand[] = [];
+    const reference = canInsertReference(object);
+    const add = (action: ObjectAction, label: string, Icon: typeof Copy) => {
+        commands.push({ label, Icon, execute: () => context.onObjectAction(action, object) });
+    };
+    if (context.available) {
+        for (const { key, label, Icon } of actions) {
+            commands.push({ label, Icon, disabled: !context.available[key], execute: () => context.onTableAction(key, object) });
+        }
+    }
+    if (object.type === 'Measure') add('test', context.hasDraft ? 'Test draft in DAX' : 'Test measure in DAX', SquareTerminal);
+    if (object.type === 'Column' || object.type === 'CalculatedColumn') add('values', 'Preview distinct values in DAX', SquareTerminal);
+    if (context.query && reference) add('insert', 'Insert in query', TextCursorInput);
+    if (reference) add('copyReference', 'Copy DAX reference', Copy);
+    add('copyPath', 'Copy object path', Copy);
+    const divider = commands.length;
+    if (!context.kept) add('keep', 'Keep open in tab', Pin);
+    add('properties', 'Show properties', SlidersHorizontal);
+    if (reference) add('rename', 'Rename…', PencilLine);
+    commands[divider].divider = true;
+    return commands;
+}
+
+export function ExplorerMenu({ anchor, object, commands, close }: {
+    anchor: MenuAnchor;
+    object: ModelObject;
+    commands: ObjectCommand[];
     close(): void;
-    perform(action: TableAction, table: ModelObject): void;
 }) {
     const ref = useRef<HTMLDivElement>(null);
     useLayoutEffect(() => {
@@ -81,32 +116,18 @@ export function ExplorerMenu({ anchor, object, available, close, perform, onObje
         moveMenuFocus(event);
     }
 
-    function item(action: ObjectAction, label: string, Icon: typeof Copy) {
-        return <button type="button" role="menuitem" onClick={() => {
-            dismiss();
-            onObjectAction(action, object);
-        }}><Icon size={15} aria-hidden="true" />{label}</button>;
-    }
-    const reference = canInsertReference(object);
     return <div id="explorer-table-actions" ref={ref} className="explorer-table-menu" popover="manual"
         role="menu" aria-label={`Actions for ${object.path}`} tabIndex={-1} onKeyDown={keyDown}
         onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget) &&
                 !(event.relatedTarget instanceof Element && event.relatedTarget.matches('[aria-controls="explorer-table-actions"]'))) close();
         }}>
-        {available && actions.map(({ key, label, Icon }) =>
-            <button type="button" key={key} role="menuitem" disabled={!available[key]} onClick={() => {
+        {commands.map(({ label, Icon, divider, disabled, execute }) => <Fragment key={label}>
+            {divider && <hr />}
+            <button type="button" role="menuitem" disabled={disabled} onClick={() => {
                 dismiss();
-                perform(key, object);
-            }}><Icon size={15} aria-hidden="true" />{label}</button>)}
-        {object.type === 'Measure' && item('test', hasDraft ? 'Test draft in DAX' : 'Test measure in DAX', SquareTerminal)}
-        {(object.type === 'Column' || object.type === 'CalculatedColumn') && item('values', 'Preview distinct values in DAX', SquareTerminal)}
-        {query && reference && item('insert', 'Insert in query', TextCursorInput)}
-        {reference && item('copyReference', 'Copy DAX reference', Copy)}
-        {item('copyPath', 'Copy object path', Copy)}
-        <hr />
-        {!kept && item('keep', 'Keep open in tab', Pin)}
-        {item('properties', 'Show properties', SlidersHorizontal)}
-        {reference && item('rename', 'Rename…', PencilLine)}
+                execute();
+            }}><Icon size={15} aria-hidden="true" />{label}</button>
+        </Fragment>)}
     </div>;
 }
