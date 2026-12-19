@@ -3345,3 +3345,38 @@ test('Changes compares multiline expressions in a read-only diff before and afte
   await page.getByText('Undid last step', { exact: true }).waitFor();
   assert.equal(await readFile(sales, 'utf8'), saved);
 });
+
+test('dependencies distinguish private drafts from the applied session until the edit is applied', async t => {
+  const { page } = await openSample(t, 'qa-fixture');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const deps = page.locator('.dependencies');
+  const scope = container => container.getByText('Excludes drafts', { exact: true });
+  const amount = deps.getByText("'Sales'[Amount]", { exact: true });
+  await page.getByLabel('Description', { exact: true }).waitFor();
+  await amount.waitFor();
+  assert.equal(await scope(deps).count(), 0);
+
+  await replaceEditorText(page, page, 'COUNTROWS ( Sales )');
+  await button('Revert Expression').waitFor();
+  assert.ok(await scope(deps).isVisible(), 'editing a draft leaves the dependency list on the applied version');
+  await button('View graph').click();
+  const graph = page.getByRole('dialog', { name: 'Dependency graph' });
+  await scope(graph).waitFor();
+  await graph.getByText("'Sales'[Amount]", { exact: true }).click();
+  const usage = page.getByRole('region', { name: 'Column workspace' });
+  await scope(usage).waitFor();
+  const reference = usage.locator('.column-reference').filter({ hasText: 'Total Sales' });
+  const expand = reference.locator('button[aria-expanded]');
+  if (await expand.getAttribute('aria-expanded') === 'false') await expand.click();
+  await reference.locator('pre').filter({ hasText: 'SUM ( Sales[Amount] )' }).waitFor();
+
+  await page.getByRole('tab', { name: 'Total Sales', exact: true }).click();
+  await button('Apply edits').click();
+  await button('Test measure').waitFor();
+  await scope(deps).waitFor({ state: 'detached' });
+  await amount.waitFor({ state: 'detached' });
+  await button('View graph').click();
+  await graph.waitFor();
+  assert.equal(await scope(graph).count(), 0);
+  assert.equal(await graph.getByText("'Sales'[Amount]", { exact: true }).count(), 0);
+});

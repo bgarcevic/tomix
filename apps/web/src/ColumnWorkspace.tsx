@@ -4,6 +4,7 @@ import { RelationshipRows } from './Relationships';
 import { useObject, type ReadProps, ReadStatus } from './modelRead';
 import { ObjectIcon } from './Explorer';
 import { bracketed } from './daxQueries';
+import { DependencyScope } from './DependencyGraph';
 import { TableData } from './TableData';
 import type { Values } from './properties';
 import type { Dependencies, Detail, ModelObject, Reference } from './session';
@@ -16,6 +17,7 @@ type ColumnProps = Omit<ComponentProps<typeof TableData>, 'table' | 'column' | '
     detail?: Detail;
     values?: Values;
     deps?: Dependencies;
+    hasDrafts: boolean;
     error: string;
     select(object: ModelObject): void;
 };
@@ -103,7 +105,7 @@ function TableColumns({ table, column, values, select, ...read }: ReadProps &
 const views = ['Usage', 'Data preview', 'Table columns'] as const;
 
 export function ColumnWorkspace({ table, column, session, status, capabilities, refresh, disabled,
-    detail, values, deps, error, select, objects }: ColumnProps) {
+    detail, values, deps, hasDrafts, error, select, objects }: ColumnProps) {
     const [view, setView] = useState<typeof views[number]>('Usage');
     const rowObjects = useMemo(() => new Map(objects.map(o => [o.type + '/' + o.path, o])), [objects]);
     const read = { session, version: status?.version };
@@ -111,7 +113,9 @@ export function ColumnWorkspace({ table, column, session, status, capabilities, 
     const usedBy = deps?.downstream.filter(ref => ref.objectType !== 'Relationship') ?? [];
     return <section className="column-workspace" aria-label="Column workspace">
         <nav aria-label="Column views">{views.map(name =>
-            <button key={name} onClick={() => setView(name)} aria-pressed={name === view}>{name}</button>)}</nav>
+            <button key={name} onClick={() => setView(name)} aria-pressed={name === view}>{name}</button>)}
+            {view === 'Usage' && hasDrafts && <DependencyScope />}
+        </nav>
         {view === 'Usage' && (!deps ? <ReadStatus error={error} /> : <>
             <h2>Relationships <small>{relationships.length}</small></h2>
             {relationships.length ? <RelationshipRows references={relationships} selected={table.name + bracketed(column.name)}

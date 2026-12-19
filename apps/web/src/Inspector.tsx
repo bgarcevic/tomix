@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { type LucideIcon, ChevronRight, GitBranch, ListTree, RotateCcw, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
-import { DependencyGraph } from './DependencyGraph';
+import { DependencyGraph, DependencyScope } from './DependencyGraph';
 import { ObjectIcon } from './Explorer';
 import { canRemove, objectLabel } from './CreateObject';
 import { expressionField, propertyLabel, type Values } from './properties';
@@ -264,11 +264,13 @@ export function Inspector({
 export function DependencyPanel({
     name,
     deps,
+    hasDrafts,
     select,
     error,
 }: {
     name: string;
     deps?: Dependencies;
+    hasDrafts: boolean;
     select(path: string): void;
     error: string;
 }) {
@@ -302,6 +304,7 @@ export function DependencyPanel({
             <div className="section-title">
                 <GitBranch size={16} />
                 <h2>Dependencies</h2>
+                {hasDrafts && <DependencyScope />}
                 <button
                     className="graph-trigger"
                     disabled={!deps || !!error}
@@ -325,6 +328,7 @@ export function DependencyPanel({
                     <DependencyGraph
                         name={name}
                         deps={deps}
+                        hasDrafts={hasDrafts}
                         inspect={(path) => {
                             setGraphOpen(false);
                             select(path);

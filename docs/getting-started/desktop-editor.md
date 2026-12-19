@@ -41,6 +41,10 @@ An edited property has a **Revert** arrow beside its label. Use it to restore
 just that field from the shared session. **Revert** above the expression works
 the same way. **Discard draft** removes every private edit on that object.
 
+**Dependencies**, **View graph** and a column's **Usage** view show references
+in the shared session. **Excludes drafts** appears while this window has
+private edits. Choose **Apply edits** to update references without saving.
+
 ## Try a measure before saving
 
 In the sample, select **Total Sales** and try this expression in the editor.

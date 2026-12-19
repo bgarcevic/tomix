@@ -2,6 +2,11 @@ import { ArrowRight, Calculator } from 'lucide-react';
 import type { Dependencies, Reference } from './session';
 import './dependency-graph.css';
 
+// A draft on another object can change the incoming references shown here.
+export function DependencyScope() {
+  return <span className="dependency-scope" title="Dependencies reflect the shared session. Apply edits to update them.">Excludes drafts</span>;
+}
+
 function Links({ count, incoming }: { count: number; incoming: boolean }) {
   return <svg className="graph-links" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
     {Array.from({ length: count }, (_, i) => {
@@ -12,8 +17,8 @@ function Links({ count, incoming }: { count: number; incoming: boolean }) {
   </svg>;
 }
 
-export function DependencyGraph({ name, deps, inspect }: {
-  name: string; deps: Dependencies; inspect(path: string): void;
+export function DependencyGraph({ name, deps, hasDrafts, inspect }: {
+  name: string; deps: Dependencies; hasDrafts: boolean; inspect(path: string): void;
 }) {
   function nodes(rows: Reference[], empty: string) {
     return <div className="graph-column">{rows.length ? rows.map(row =>
@@ -30,6 +35,6 @@ export function DependencyGraph({ name, deps, inspect }: {
       <Links count={deps.downstream.length} incoming={false} />
       {nodes(deps.downstream, 'No dependents')}
     </div>
-    <div className="graph-legend"><ArrowRight size={14}/> Inputs to dependents</div>
+    <div className="graph-legend"><ArrowRight size={14}/> Inputs to dependents{hasDrafts && <DependencyScope/>}</div>
   </div>;
 }

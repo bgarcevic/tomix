@@ -1013,6 +1013,7 @@ function App() {
                                         <DependencyPanel
                                             name={selected.name}
                                             deps={deps}
+                                            hasDrafts={drafts.size > 0}
                                             error={depsError}
                                             select={(path) => {
                                                 const obj = model.objects.find((o) => o.path === path);
@@ -1026,7 +1027,7 @@ function App() {
                                     )}
                                     {owner && <ColumnWorkspace key={JSON.stringify([selected.id, dataSource])}
                                         table={owner} column={selected} objects={model.objects} select={select}
-                                        detail={detail} values={values} deps={deps} error={depsError}
+                                        detail={detail} values={values} deps={deps} error={depsError} hasDrafts={drafts.size > 0}
                                         session={session} status={status} capabilities={capabilities}
                                         disabled={readonly} refresh={dataRefresh} />}
                                     {selected.type === 'Table' && (
