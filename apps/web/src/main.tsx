@@ -33,6 +33,7 @@ import { QueryWorkspace, useQueryTabs } from './QueryWorkspace';
 import { canRefresh, RefreshButton, RefreshReview, useDataRefresh } from './DataRefresh';
 import { RefreshLog, RefreshLogButton } from './RefreshLog';
 import { canPreviewTable, TableData } from './TableData';
+import { KeyboardShortcuts } from './KeyboardShortcuts';
 import { QuickAccess, type Action, type QuickMode } from './QuickAccess';
 import { RelationshipDetail, RelationshipList } from './Relationships';
 import { TableContents } from './TableContents';
@@ -90,6 +91,10 @@ function App() {
     const themeLabel = `Switch to ${nextMode} mode`;
     const [tab, setTab] = useState<Tab>('Model');
     const [quick, setQuick] = useState<QuickMode>();
+    const [shortcuts, setShortcuts] = useState(false);
+    useEffect(() => window.tomixModels?.onShortcuts?.(() => {
+        if (!document.querySelector('dialog[open], :popover-open')) setShortcuts(true);
+    }), []);
     const [metricsOpen, setMetricsOpen] = useState(false);
     const [browseRelationships, setBrowseRelationships] = useState(false);
     const hasRelationships = model.objects.some(o => o.type === 'Relationship');
@@ -401,11 +406,36 @@ function App() {
         await refreshSession();
         setNotice(sync?.status === 'succeeded' ? `Saved and synced to ${sync.target}` : 'Model saved');
     }
+    function newQuery() {
+        if (busyRef.current || !leaveBulk()) return;
+        queries.add();
+        setTab('Queries');
+    }
     const shortcut = useEffectEvent((event: KeyboardEvent) => {
         if (event.defaultPrevented || event.isComposing) return;
         const key = event.key.toLowerCase();
         const modalOpen = !!document.querySelector('dialog[open], :popover-open');
         const target = event.target instanceof Element ? event.target : null;
+        if (!modalOpen && key === '?' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+            !target?.closest('input, textarea, select, .monaco-editor, [contenteditable=true]')) {
+            event.preventDefault();
+            setShortcuts(true);
+            return;
+        }
+        if (!modalOpen && window.tomixModels && !event.altKey) {
+            if (key === 't' && !event.shiftKey && (navigator.platform.includes('Mac') ? event.metaKey : event.ctrlKey)) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!event.repeat) newQuery();
+                return;
+            }
+            if (tab === 'Queries' && key === 'tab' && event.ctrlKey && !event.metaKey) {
+                event.preventDefault();
+                event.stopPropagation();
+                queries.cycle(event.shiftKey ? -1 : 1);
+                return;
+            }
+        }
         if (!modalOpen && !event.ctrlKey && !event.metaKey && !event.shiftKey && tab === 'Model' && !bulk) {
             if (event.altKey && !target?.closest('input, textarea, select, .monaco-editor, [contenteditable=true]')) {
                 const to = key === 'arrowleft' ? previousObject : key === 'arrowright' ? nextObject : undefined;
@@ -617,7 +647,7 @@ function App() {
     function actions(): Action[] {
         const mac = navigator.platform.includes('Mac');
         const items: Action[] = [
-            { label: 'New DAX query', execute: () => { if (leaveBulk()) { queries.add(); setTab('Queries'); } } },
+            { label: 'New DAX query', execute: newQuery, shortcut: window.tomixModels && (mac ? '⌘T' : 'Ctrl+T') },
             { label: 'Build query', detail: 'Group columns, filter data and evaluate measures', execute: () => {
                 if (leaveBulk()) { setTab('Queries'); queries.setBuilding(true); }
             } },
@@ -626,6 +656,7 @@ function App() {
             { label: 'Review changes', detail: 'Inspect the session before saving', execute: () => go('Changes') },
             { label: 'Toggle model explorer', shortcut: mac ? '⇧⌘S' : 'Ctrl+Shift+S',
                 execute: () => panelSettings.change({ explorerOpen: !panelSettings.panels.explorerOpen }) },
+            { label: 'Keyboard shortcuts', shortcut: '?', execute: () => setShortcuts(true) },
             { label: themeLabel, execute: () => void choose(nextMode).catch(reason => setError(message(reason))) },
         ];
         if (window.tomixQueryFiles?.open)
@@ -1058,6 +1089,7 @@ function App() {
                     select={object => { if (select(object)) setBrowseRelationships(false); }} />
                 <div className="dialog-actions"><button onClick={() => setBrowseRelationships(false)}>Close</button></div>
             </Modal>}
+            {shortcuts && <KeyboardShortcuts close={() => setShortcuts(false)} />}
             {quick && <QuickAccess initial={quick} objects={model.root ? [model.root, ...model.objects] : model.objects}
                 recentIds={trail.back} log={queryLog} actions={actions()} navigate={select} close={() => setQuick(undefined)}
                 openQuery={item => {

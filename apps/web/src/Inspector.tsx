@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, GitBranch, ListTree, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { type LucideIcon, ChevronRight, GitBranch, ListTree, Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { DependencyGraph } from './DependencyGraph';
 import { ObjectIcon } from './Explorer';
 import { canRemove, objectLabel } from './CreateObject';
@@ -337,11 +337,13 @@ export function DependencyPanel({
 }
 
 export function Modal({
+    icon: Icon = ListTree,
     title,
     children,
     close,
 }: {
     title: string;
+    icon?: LucideIcon;
     children: React.ReactNode;
     close(): void;
 }) {
@@ -361,7 +363,7 @@ export function Modal({
             aria-label={title}
         >
             <div className="dialog-title">
-                <ListTree size={19} />
+                <Icon size={19} />
                 <h2>{title}</h2>
             </div>
             {children}

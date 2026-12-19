@@ -6,6 +6,7 @@ declare global {
         tomixModels?: {
             open(): Promise<void>;
             close(): void;
+            onShortcuts?(show: () => void): () => void;
         };
     }
 }

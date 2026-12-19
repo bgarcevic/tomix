@@ -42,7 +42,7 @@ export function useQueryTabs() {
     const [building, setBuilding] = useState(false);
     const [activeId, setActiveId] = useState(1);
     const sequence = useRef(1);
-    const newTab = useRef<number | null>(null);
+    const focusTab = useRef<number | null>(null);
     const requests = useRef(new Map<number, AbortController>());
     const active = tabs.find(tab => tab.id === activeId)!;
     const latestTabs = useRef(tabs);
@@ -59,8 +59,8 @@ export function useQueryTabs() {
 
     // Focus at mount so a delayed frame can't steal focus back from the explorer.
     useLayoutEffect(() => {
-        if (newTab.current !== activeId) return;
-        newTab.current = null;
+        if (focusTab.current !== activeId) return;
+        focusTab.current = null;
         document.getElementById(`query-tab-${activeId}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         active.document.focus();
     }, [activeId, active.document]);
@@ -69,10 +69,18 @@ export function useQueryTabs() {
         const id = ++sequence.current;
         const tab = createTab(id, text, spec ? 'Built query ' + id : name);
         tab.spec = spec;
-        newTab.current = tab.id;
+        focusTab.current = tab.id;
         setTabs(previous => [...previous, tab]);
         setActiveId(tab.id);
         return tab;
+    }
+
+    function cycle(direction: 1 | -1) {
+        if (tabs.length === 1) return active.document.focus();
+        const index = tabs.indexOf(active);
+        const nextId = tabs[(index + direction + tabs.length) % tabs.length].id;
+        focusTab.current = nextId;
+        setActiveId(nextId);
     }
 
     function close(tab: QueryTab) {
@@ -122,7 +130,7 @@ export function useQueryTabs() {
     }
 
     return {
-        active, tabs, select: setActiveId, add, close, update, run, building, setBuilding,
+        active, tabs, select: setActiveId, add, cycle, close, update, run, building, setBuilding,
         cancel: () => requests.current.get(activeId)?.abort(),
         unsaved: tabs.some(tab => tab.text !== tab.savedText),
     };
@@ -299,7 +307,8 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                         onClick={() => workspace.close(tab)}><X size={13} /></button>
                 </div>)}
             </div>
-            <button type="button" className="new-query" aria-label="New query" title="New query"
+            <button type="button" className="new-query" aria-label="New query"
+                title={window.tomixModels ? (mac ? 'New query (⌘T)' : 'New query (Ctrl+T)') : 'New query'}
                 onClick={() => workspace.add()}><Plus size={16} /></button>
             <button type="button" className="query-history" onClick={showHistory} title="Query history" aria-label="Query history">
                 <History size={15}/><span>History</span>

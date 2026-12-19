@@ -1,0 +1,28 @@
+dialog:has(.shortcut-list)[open] {
+    display: flex;
+    flex-direction: column;
+    width: 750px;
+    max-height: 90vh;
+    overflow: hidden;
+}
+dialog:has(.shortcut-list) .dialog-title { margin-bottom: 14px; }
+dialog .shortcut-filter { position: relative; display: flex; margin: 0 0 10px; }
+.shortcut-filter svg { position: absolute; top: 9px; left: 10px; color: var(--muted); }
+dialog .shortcut-filter input { padding-left: 34px; }
+.shortcut-list { columns: 2 300px; column-gap: 32px; overflow-y: auto; }
+.shortcut-list section { break-inside: avoid; padding-top: 12px; }
+.shortcut-list h3 { margin-bottom: 5px; font-size: 13px; color: var(--teal); }
+.shortcut-list dl, .shortcut-list dd { margin: 0; }
+.shortcut-list dl > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    gap: 8px;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--line);
+}
+.shortcut-list kbd { color: var(--ink); background: var(--inset); font-size: 12px; border-radius: 4px; padding: 2px 6px; }
+@media (max-height: 680px) {
+    .shortcut-list { columns: 1; }
+}

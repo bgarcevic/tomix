@@ -2937,3 +2937,53 @@ test('clearing an explorer search reveals the selected field in the expanded tre
   }, null, { timeout: 2500 });
   assert.equal(await page.locator('.topbar').evaluate(el => el.scrollWidth > el.clientWidth), false);
 });
+
+test('keyboard reference is searchable, protects typing and opens from Help, actions and the editor', async t => {
+  const { page, app } = await openSample(t, 'qa-fixture');
+  const description = page.getByLabel('Description', { exact: true });
+  await description.waitFor();
+  const help = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+  await description.focus();
+  await page.keyboard.type('?');
+  assert.equal(await help.count(), 0);
+  await page.getByRole('button', { name: 'Model editor', exact: true }).click();
+  await page.keyboard.press('?');
+  await help.waitFor();
+  const filter = help.getByRole('searchbox');
+  await filter.fill('run cursor');
+  await help.getByText('Run statement at cursor').waitFor();
+  assert.equal(await help.locator('kbd').count(), 1);
+  await page.keyboard.press('ControlOrMeta+t');
+  assert.equal(await page.getByRole('tab', { name: 'Query 2' }).count(), 0);
+  await page.keyboard.press('Escape');
+  await help.waitFor({ state: 'hidden' });
+  await page.keyboard.press('ControlOrMeta+Shift+p');
+  const actions = page.getByRole('combobox', { name: 'Search actions' });
+  await actions.fill('keyboard shortcuts');
+  await actions.press('Enter');
+  await help.waitFor();
+  await help.getByRole('button', { name: 'Close' }).click();
+  await page.keyboard.press('ControlOrMeta+t');
+  const active = name => page.getByRole('tab', { name, selected: true }).waitFor();
+  await active('Query 2');
+  await replaceEditorText(page, page, 'EVALUATE { 123 }');
+  await page.keyboard.press('Control+Shift+Tab');
+  await active('Query 1');
+  await page.keyboard.press('Control+Tab');
+  await active('Query 2');
+  await page.locator('.view-lines').filter({ hasText: '123' }).waitFor();
+  assert.ok(await page.evaluate(() => !!document.activeElement?.closest('.monaco-editor')));
+  // Electron may be running in the background on the test machine.
+  await app.evaluate(({ Menu, BrowserWindow, app }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    app.emit('browser-window-focus', {}, win);
+    const item = Menu.getApplicationMenu().getMenuItemById('shortcut-help');
+    if (!item.enabled) throw new Error('Keyboard shortcuts disabled for editor window');
+    item.click(undefined, win);
+  });
+  await help.waitFor();
+  assert.equal(await filter.inputValue(), '');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Model editor', exact: true }).click();
+  assert.ok((await description.inputValue()).includes('?'));
+});

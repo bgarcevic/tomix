@@ -38,6 +38,11 @@ if (process.isMainFrame) {
     contextBridge.exposeInMainWorld('tomixModels', {
       open: () => ipcRenderer.invoke('tomix:open-chooser'),
       close: () => ipcRenderer.send('tomix:close-model'),
+      onShortcuts: listener => {
+        const show = () => listener();
+        ipcRenderer.on('tomix:keyboard-shortcuts', show);
+        return () => { ipcRenderer.off('tomix:keyboard-shortcuts', show); };
+      },
     });
     contextBridge.exposeInMainWorld('tomixQueryFiles', {
       copy: text => ipcRenderer.invoke('tomix:copy-query', text),

@@ -101,6 +101,8 @@ function closeIfIdle() {
 function updateCloseMenu(win) {
   const item = Menu.getApplicationMenu()?.getMenuItemById("close-model");
   if (item) item.label = editorUrls.has(win.webContents) ? "Close Model" : "Close Window";
+  const shortcuts = Menu.getApplicationMenu()?.getMenuItemById("shortcut-help");
+  if (shortcuts) shortcuts.enabled = editorUrls.has(win.webContents);
 }
 
 function createWindow() {
@@ -458,6 +460,9 @@ app.whenReady().then(async () => {
     ] },
     { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     { role: "help", submenu: [
+      { id: "shortcut-help", label: "Keyboard Shortcuts", enabled: false, click: (_item, win) => {
+        if (win && editorUrls.has(win.webContents)) win.webContents.send("tomix:keyboard-shortcuts");
+      } },
       { label: "Show Third-Party Notices", click: () => shell.showItemInFolder(
         path.join(app.isPackaged ? process.resourcesPath : path.resolve(__dirname, "../.."), "THIRD-PARTY-NOTICES.md")) },
     ] },
