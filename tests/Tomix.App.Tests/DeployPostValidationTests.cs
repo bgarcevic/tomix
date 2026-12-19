@@ -95,13 +95,29 @@ public sealed class DeployPostValidationTests
     }
 
     [Fact]
+    public async Task RetainedTargetLocale_WarnsAfterSuccessfulDeployment()
+    {
+        var result = await Deploy(new ModelDeployResult("ws", "Prod", "updated", 42)
+        {
+            LocaleWarning = "The destination kept its model culture da-DK (source en-US)."
+        });
+
+        Assert.True(result.Success);
+        var diagnostic = Assert.Single(result.Diagnostics);
+        Assert.Equal("TOMIX_DEPLOY_LOCALE_PRESERVED", diagnostic.Code);
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Contains("da-DK", diagnostic.Message);
+    }
+
+    [Fact]
     public void Message_NamesTheFirstObjects_AndCountsTheRest()
     {
         var issues = Enumerable.Range(1, DeployOperation.NamedObjectLimit + 2)
             .Select(i => Issue(RuleSeverity.Error, $"M{i}"))
             .ToList();
 
-        var (diagnostics, failed) = DeployOperation.PostDeployDiagnostics("Prod", new DeployValidation(issues), null);
+        var (diagnostics, failed) = DeployOperation.PostDeployDiagnostics(
+            new ModelDeployResult("ws", "Prod", "updated", 42, new DeployValidation(issues)));
 
         Assert.True(failed);
         var message = Assert.Single(diagnostics).Message;

@@ -57,6 +57,7 @@ public static class PropertyBagKeys
     public const string MemberId = "MemberId";
     public const string IdentityProvider = "IdentityProvider";
     public const string MemberType = "MemberType";
+    public const string PartitionSourceType = "PartitionSourceType";
     public const string DataView = "DataView";
     public const string QueryGroup = "QueryGroup";
     public const string RetainDataTillForceCalculate = "RetainDataTillForceCalculate";
@@ -76,6 +77,10 @@ public static class PropertyBagKeys
     public const string ExpressionKind = "ExpressionKind";
     public const string RemoteParameterName = "RemoteParameterName";
     public const string CompatibilityLevel = "CompatibilityLevel";
+    public const string CompatibilityMode = "CompatibilityMode";
+    public const string DatabaseName = "DatabaseName";
+    public const string DatabaseId = "DatabaseId";
+    public const string DefaultPowerBIDataSourceVersion = "DefaultPowerBIDataSourceVersion";
     public const string Culture = "Culture";
     public const string Collation = "Collation";
     public const string DiscourageImplicitMeasures = "DiscourageImplicitMeasures";

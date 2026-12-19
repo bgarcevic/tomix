@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Tomix.App.Connect;
 using Tomix.App.Format;
 using Tomix.Cli.Commands;
 using Tomix.Cli.Interactive;
@@ -27,6 +28,402 @@ namespace Tomix.Cli.Tests;
 public sealed class SharedSessionTests
 {
     private static readonly IReadOnlyList<IModelProvider> Providers = [new TmdlModelProvider(), new TomFileModelProvider()];
+
+    [Fact]
+    public async Task WorkspaceBrowser_FiltersWorkspacesAndUsesTheirRestIds_WithoutChangingTheConnection()
+    {
+        const string id = "550e8400-e29b-41d4-a716-446655440000";
+        var workspaces = new FakeWorkspaceCatalog(
+            new WorkspaceInfo(id, "Sales.Prod", true),
+            new WorkspaceInfo("other", "Shared capacity", false))
+        {
+            Datasets = { [id] = ["Sales", "Costs"] }
+        };
+        await using var shared = await Shared.StartAsync(workspaces: workspaces);
+        await using var editor = await shared.ConnectAsync("editor");
+        var before = await editor.RequestAsync("session.status");
+        var list = (await editor.RequestAsync("workspace.list"))["result"]!["data"]!;
+        var picked = Assert.Single(list["workspaces"]!.AsArray());
+        Assert.Equal(1, (int)list["hiddenCount"]!);
+        Assert.Equal("powerbi://api.powerbi.com/v1.0/myorg/Sales.Prod", (string?)picked!["server"]);
+        var models = await editor.RequestAsync("workspace.models", new JsonObject
+        {
+            ["workspaceId"] = (string?)picked["id"],
+            ["server"] = (string?)picked["server"]
+        });
+        Assert.Equal(["Costs", "Sales"], models["result"]!["data"]!["models"]!.AsArray().Select(m => (string?)m!["name"]));
+        var typed = await editor.RequestAsync("workspace.models", new JsonObject { ["server"] = (string?)picked["server"] });
+        Assert.True(JsonNode.DeepEquals(models["result"], typed["result"]));
+        Assert.Equal([id, id], workspaces.DatasetRequests);
+        var after = await editor.RequestAsync("session.status");
+        Assert.True(JsonNode.DeepEquals(before["result"], after["result"]));
+    }
+
+    [Fact]
+    public async Task MirrorParameterSettings_FollowTheReviewedPairAndSurviveRedeployment()
+    {
+        var primary = new RecordingPrimaryProvider();
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), primary: primary, modelName: "deploy-qa");
+        await using var editor = await shared.ConnectAsync("editor");
+        var target = new JsonObject { ["server"] = "Design", ["database"] = "Sandbox" };
+        async Task<JsonNode> ReadAsync(JsonObject pair)
+            => (await editor.RequestAsync("workspace.parameters", pair.DeepClone().AsObject()))["result"]!["data"]!;
+        var initial = await ReadAsync(target);
+        var environment = initial["parameters"]!.AsArray().Single(p => (string?)p!["name"] == "Environment");
+        Assert.Equal("Text", (string?)environment!["type"]);
+        Assert.Equal("\"development\"", (string?)environment["expression"]);
+        var configure = target.DeepClone().AsObject();
+        configure["enabled"] = true;
+        configure["deploy"] = true;
+        configure["overwrite"] = true;
+        configure["expectedWorkspace"] = null;
+        configure["parameterOverrides"] = new JsonObject { ["Environment"] = "mirror-value" };
+        configure["expectedParameterRevision"] = initial["revision"]!.DeepClone();
+        var result = await editor.RequestAsync("workspace.configure", configure.DeepClone().AsObject());
+        var mirror = result["result"]!["data"]!["workspace"]!;
+        Assert.Equal("mirror-value", primary.Deployments.Single().EffectiveOptions.MirrorParameters!["Environment"]);
+        var current = await ReadAsync(target);
+        Assert.Equal("mirror-value", (string?)current["overrides"]!["Environment"]);
+        Assert.NotEqual((string?)initial["revision"], (string?)current["revision"]);
+        var other = await ReadAsync(new JsonObject { ["server"] = "Design", ["database"] = "Other" });
+        Assert.Empty(other["overrides"]!.AsObject());
+        await editor.RequestAsync("workspace.deploy", new JsonObject { ["expectedWorkspace"] = mirror.DeepClone() });
+        Assert.Equal("mirror-value", primary.Deployments.Last().EffectiveOptions.MirrorParameters!["Environment"]);
+        var status = await editor.RequestAsync("session.status");
+        Assert.DoesNotContain("mirror-value", status.ToJsonString());
+
+        configure["expectedWorkspace"] = mirror.DeepClone();
+        configure["parameterOverrides"] = new JsonObject();
+        var stale = await editor.RequestAsync("workspace.configure", configure.DeepClone().AsObject());
+        Assert.Equal("TOMIX_WORKSPACE_CHANGED", (string?)stale["error"]?["data"]?["code"]);
+        Assert.Equal(2, primary.Deployments.Count);
+        configure["expectedParameterRevision"] = current["revision"]!.DeepClone();
+        primary.Failure = new InvalidOperationException("Deploy failed");
+        var failed = await editor.RequestAsync("workspace.configure", configure.DeepClone().AsObject());
+        Assert.NotNull(failed["error"]);
+        Assert.Equal("mirror-value", (string?)(await ReadAsync(target))["overrides"]!["Environment"]);
+        primary.Failure = null;
+        var cleared = await editor.RequestAsync("workspace.configure", configure);
+        Assert.NotNull(cleared["result"]);
+        Assert.Empty((await ReadAsync(target))["overrides"]!.AsObject());
+        Assert.DoesNotContain("mirror-value", File.ReadAllText(Path.Combine(shared.ModelPath, "expressions.tmdl")));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task OneOffDeploy_PublishesOnlyTheSavedLocalModelToTheReviewedDestination(bool hasMirror, bool targetExists)
+    {
+        var primary = new RecordingPrimaryProvider();
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), primary: primary);
+        await using var editor = await shared.ConnectAsync("editor");
+        if (hasMirror)
+            shared.Host.Opener.SetWorkspaceMirror(new ModelReference(shared.ModelPath), ModelReference.Remote("localhost:53001", "Working copy"));
+        var connection = shared.Host.Opener.ActiveConnection;
+        var edit = await editor.RequestAsync("object.add", new JsonObject { ["path"] = "Sales/Pending", ["type"] = "Measure", ["expression"] = "42" });
+        Assert.NotNull(edit["result"]);
+        var before = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        var files = SnapshotFiles(shared.ModelPath);
+        var destination = new JsonObject { ["server"] = "localhost:53002", ["database"] = "Published" };
+        if (targetExists)
+            primary.Target = new ModelSnapshot("Published", 1600, []);
+
+        var response = await editor.RequestAsync("deploy.preview", destination.DeepClone().AsObject());
+        Assert.True(response["error"] is null, response["error"]?.ToJsonString());
+        var preview = response["result"]!["data"]!;
+        Assert.Equal("Published", (string?)preview["database"]);
+        if (targetExists)
+        {
+            var changes = preview["diff"]!["changes"]!.AsArray();
+            Assert.Contains(changes, c => (string?)c!["path"] == "Sales");
+            Assert.DoesNotContain(changes, c => ((string?)c!["path"])!.Contains("Pending", StringComparison.Ordinal));
+        }
+        else
+            Assert.True((bool?)preview["createsDatabase"]);
+        Assert.Empty(primary.Deployments);
+
+        destination["previewId"] = preview["previewId"]!.DeepClone();
+        var deployed = await editor.RequestAsync("deploy.apply", destination.DeepClone().AsObject());
+        Assert.True(deployed["error"] is null, deployed["error"]?.ToJsonString());
+        Assert.Equal("Published", (string?)deployed["result"]?["data"]?["database"]);
+        var write = Assert.Single(primary.Deployments);
+        Assert.Equal("localhost:53002", write.Server);
+        Assert.Equal("Published", write.Database);
+        Assert.Equal(ModelDeployOptions.Preserve, write.EffectiveOptions);
+        Assert.Equal(!targetExists, write.CreateOnly);
+        Assert.DoesNotContain(Assert.Single(primary.Snapshots).Objects.Single(o => o.Name == "Sales").Children, o => o.Name == "Pending");
+        var repeated = await editor.RequestAsync("deploy.apply", destination);
+        Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)repeated["error"]?["data"]?["code"]);
+        Assert.Single(primary.Deployments);
+        Assert.Equal(connection, shared.Host.Opener.ActiveConnection);
+        var after = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.True(JsonNode.DeepEquals(before, after));
+        Assert.Equal(files, SnapshotFiles(shared.ModelPath));
+    }
+
+    [Fact]
+    public async Task OneOffDeploy_ValidatesSavedParametersBeforePreparingAPlan()
+    {
+        var provider = new RecordingPrimaryProvider();
+        await using var shared = await Shared.StartAsync(primary: provider, modelName: "deploy-qa");
+        await using var editor = await shared.ConnectAsync("editor");
+        var target = new JsonObject { ["server"] = "Design", ["database"] = "Sandbox" };
+        var before = SnapshotFiles(shared.ModelPath);
+        foreach (var (name, value) in new[] { ("Typo", "test"), ("RangeStart", "invalid date") })
+        {
+            target["parameterOverrides"] = new JsonObject { [name] = value };
+            var response = await editor.RequestAsync("deploy.preview", target.DeepClone().AsObject());
+            Assert.Equal("TOMIX_MIRROR_PARAMETER_INVALID", (string?)response["error"]?["data"]?["code"]);
+            Assert.Contains(name, (string)response["error"]!["message"]!);
+        }
+        Assert.Empty(provider.Plans);
+        Assert.Empty(provider.Deployments);
+        Assert.Equal(before, SnapshotFiles(shared.ModelPath));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task OneOffDeploy_UsesTheReviewedParametersForPlanAndWriteWithoutRememberingThem(bool hasMirror, bool targetIsMirror)
+    {
+        var provider = new RecordingPrimaryProvider();
+        await using var shared = await Shared.StartAsync(primary: provider, modelName: "deploy-qa");
+        await using var editor = await shared.ConnectAsync("editor");
+        var source = new ModelReference(shared.ModelPath);
+        var mirror = ModelReference.Remote(ModelReference.NormalizeEndpoint("Design"), "Workspace mirror");
+        var target = targetIsMirror ? mirror : ModelReference.Remote(ModelReference.NormalizeEndpoint("Design"), "Sandbox");
+        var parameters = shared.Host.Opener.MirrorParameters;
+        if (hasMirror)
+        {
+            shared.Host.Opener.SetWorkspaceMirror(source, mirror);
+            parameters.Write(source, mirror, new Dictionary<string, string> { ["Environment"] = "mirror-env", ["WarehouseName"] = "mirror-db" });
+            provider.Target = new ModelSnapshot(target.Database!, 1600, []);
+        }
+        var beforeMirror = parameters.Read(source, mirror);
+        var beforeTarget = parameters.Read(source, target);
+        var connection = shared.Host.Opener.ActiveConnection;
+        var before = SnapshotFiles(shared.ModelPath);
+        var destination = new JsonObject { ["server"] = target.Value, ["database"] = target.Database };
+        var catalog = await editor.RequestAsync("deploy.parameters", destination.DeepClone().AsObject());
+        Assert.True(catalog["error"] is null, catalog["error"]?.ToJsonString());
+        var data = catalog["result"]!["data"]!;
+        var parameter = data["parameters"]!.AsArray().Single(p => (string?)p!["name"] == "Environment");
+        Assert.Equal("\"development\"", (string?)parameter!["expression"]);
+        Assert.Equal(targetIsMirror ? "mirror-db" : null, (string?)data["overrides"]!["WarehouseName"]);
+
+        var chosen = new JsonObject { ["Environment"] = "sandbox-env" };
+        var request = destination.DeepClone().AsObject();
+        request["parameterOverrides"] = chosen.DeepClone();
+        var response = await editor.RequestAsync("deploy.preview", request);
+        Assert.True(response["error"] is null, response["error"]?.ToJsonString());
+        var preview = response["result"]!["data"]!;
+        Assert.True(JsonNode.DeepEquals(chosen, preview["parameterOverrides"]));
+        var plan = Assert.Single(provider.Plans);
+        var pair = Assert.Single(plan.EffectiveOptions.MirrorParameters!);
+        Assert.Equal("Environment", pair.Key);
+        Assert.Equal("sandbox-env", pair.Value);
+        Assert.False(plan.EffectiveOptions.DeploySharedExpressions);
+        Assert.Null(plan.EffectiveOptions.RestoredMirrorParameters);
+        Assert.Empty(provider.Deployments);
+
+        destination["previewId"] = preview["previewId"]!.DeepClone();
+        var tampered = destination.DeepClone().AsObject();
+        tampered["parameterOverrides"] = new JsonObject { ["WarehouseName"] = "unreviewed" };
+        Assert.NotNull((await editor.RequestAsync("deploy.apply", tampered))["error"]);
+        Assert.Empty(provider.Deployments);
+        var applied = await editor.RequestAsync("deploy.apply", destination.DeepClone().AsObject());
+        Assert.True(applied["error"] is null, applied["error"]?.ToJsonString());
+        var write = Assert.Single(provider.Deployments);
+        Assert.Equal(pair, Assert.Single(write.EffectiveOptions.MirrorParameters!));
+        Assert.False(write.EffectiveOptions.DeploySharedExpressions);
+        Assert.Equal(before, SnapshotFiles(shared.ModelPath));
+        Assert.Equal(connection, shared.Host.Opener.ActiveConnection);
+        Assert.Equal(beforeMirror.Revision, parameters.Read(source, mirror).Revision);
+        Assert.Equal(beforeTarget.Revision, parameters.Read(source, target).Revision);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneOffDeploy_MirrorDefaultsCanBeOmittedForThisDeployment(bool explicitlyUseNoOverrides)
+    {
+        var provider = new RecordingPrimaryProvider();
+        await using var shared = await Shared.StartAsync(primary: provider, modelName: "deploy-qa");
+        await using var editor = await shared.ConnectAsync("editor");
+        var source = new ModelReference(shared.ModelPath);
+        var target = ModelReference.Remote(ModelReference.NormalizeEndpoint("Design"), "Sandbox");
+        shared.Host.Opener.SetWorkspaceMirror(source, target);
+        var settings = shared.Host.Opener.MirrorParameters;
+        settings.Write(source, target, new Dictionary<string, string> { ["WarehouseName"] = "mirror-db" });
+        var request = new JsonObject { ["server"] = target.Value, ["database"] = target.Database };
+        if (explicitlyUseNoOverrides)
+            request["parameterOverrides"] = new JsonObject();
+        var response = await editor.RequestAsync("deploy.preview", request);
+        Assert.True(response["error"] is null, response["error"]?.ToJsonString());
+        var reviewed = response["result"]!["data"]!["parameterOverrides"]!.AsObject();
+        if (explicitlyUseNoOverrides)
+            Assert.Empty(reviewed);
+        else
+            Assert.Equal("mirror-db", (string?)reviewed["WarehouseName"]);
+        var options = Assert.Single(provider.Plans).EffectiveOptions;
+        Assert.Equal(explicitlyUseNoOverrides ? null : "mirror-db", options.MirrorParameters?.GetValueOrDefault("WarehouseName"));
+        Assert.Null(options.RestoredMirrorParameters);
+        Assert.Equal("mirror-db", settings.Read(source, target).Values["WarehouseName"]);
+    }
+
+    [Fact]
+    public async Task OneOffDeploy_RejectsAnUnreviewedTargetAndChangesSinceThePreview()
+    {
+        var primary = new RecordingPrimaryProvider();
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), primary: primary);
+        await using var editor = await shared.ConnectAsync("editor");
+        var target = new JsonObject { ["server"] = "localhost:53002", ["database"] = "Published" };
+        async Task<JsonObject> PreviewAsync()
+        {
+            var response = await editor.RequestAsync("deploy.preview", target.DeepClone().AsObject());
+            Assert.True(response["error"] is null, response["error"]?.ToJsonString());
+            var confirmation = target.DeepClone().AsObject();
+            confirmation["previewId"] = response["result"]!["data"]!["previewId"]!.DeepClone();
+            return confirmation;
+        }
+
+        var wrong = await PreviewAsync();
+        wrong["database"] = "Unreviewed";
+        var wrongTarget = await editor.RequestAsync("deploy.apply", wrong);
+        Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)wrongTarget["error"]?["data"]?["code"]);
+        var reviewed = await PreviewAsync();
+        // A different client created this database after the editor reviewed a first deploy.
+        primary.Target = new ModelSnapshot("Published", 1600, []);
+        Assert.NotNull((await editor.RequestAsync("deploy.apply", reviewed))["error"]);
+        Assert.Empty(primary.Deployments);
+    }
+
+    [Fact]
+    public async Task OneOffDeploy_DiscardReleasesOnlyTheMatchingPreview()
+    {
+        var primary = new RecordingPrimaryProvider();
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), primary: primary);
+        await using var editor = await shared.ConnectAsync("editor");
+        var target = new JsonObject { ["server"] = "localhost:53002", ["database"] = "Published" };
+        async Task<string> PreviewAsync()
+        {
+            var response = await editor.RequestAsync("deploy.preview", target.DeepClone().AsObject());
+            return (string)response["result"]!["data"]!["previewId"]!;
+        }
+        async Task<bool?> DiscardAsync(string id)
+        {
+            var response = await editor.RequestAsync("deploy.discard", new JsonObject { ["previewId"] = id });
+            return (bool?)response["result"]?["data"]?["discarded"];
+        }
+
+        var previous = await PreviewAsync();
+        var initialDisposals = primary.DisposedSessions;
+        var current = await PreviewAsync();
+        Assert.Equal(initialDisposals + 1, primary.DisposedSessions);
+        Assert.False(await DiscardAsync(previous));
+        Assert.Equal(initialDisposals + 1, primary.DisposedSessions);
+        Assert.True(await DiscardAsync(current));
+        Assert.Equal(initialDisposals + 2, primary.DisposedSessions);
+        target["previewId"] = current;
+        var stale = await editor.RequestAsync("deploy.apply", target);
+        Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)stale["error"]?["data"]?["code"]);
+        Assert.Empty(primary.Deployments);
+    }
+
+    [Fact]
+    public async Task DeployWorkspace_UsesOnlySavedPrimaryAndConfirmedMirror_AndCanRedeploy()
+    {
+        var primary = new RecordingPrimaryProvider();
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), primary: primary);
+        await using var editor = await shared.ConnectAsync("editor");
+        var configured = await editor.RequestAsync("workspace.configure", new JsonObject
+        {
+            ["enabled"] = true,
+            ["server"] = "Design",
+            ["database"] = "Sandbox",
+            ["overwrite"] = true
+        });
+        var mirror = configured["result"]!["data"]!["workspace"]!;
+        await editor.RequestAsync("object.add", new JsonObject { ["path"] = "Sales/Pending", ["type"] = "Measure", ["expression"] = "42" });
+        var before = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.True((bool?)before["dirty"]);
+
+        var missing = await editor.RequestAsync("workspace.deploy", new JsonObject());
+        Assert.Equal(-32602, (int?)missing["error"]?["code"]);
+        var changed = await editor.RequestAsync("workspace.deploy", new JsonObject
+        {
+            ["expectedWorkspace"] = new JsonObject { ["server"] = "Design", ["database"] = "Other" }
+        });
+        Assert.Equal("TOMIX_WORKSPACE_CHANGED", (string?)changed["error"]?["data"]?["code"]);
+        Assert.Empty(primary.Deployments);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var deployed = await editor.RequestAsync("workspace.deploy", new JsonObject { ["expectedWorkspace"] = mirror.DeepClone() });
+            Assert.Equal((string?)mirror["server"], (string?)deployed["result"]?["data"]?["server"]);
+            Assert.Equal("Sandbox", (string?)deployed["result"]?["data"]?["database"]);
+        }
+        Assert.Equal(2, primary.Deployments.Count);
+        Assert.All(primary.Deployments, request =>
+        {
+            Assert.False(request.CreateOnly);
+            Assert.Equal(ModelDeployOptions.Full, request.Options);
+        });
+        Assert.All(primary.Snapshots, snapshot =>
+            Assert.DoesNotContain(snapshot.Objects.Single(o => o.Name == "Sales").Children, o => o.Name == "Pending"));
+        Assert.DoesNotContain("Pending", File.ReadAllText(Path.Combine(shared.ModelPath, "tables", "Sales.tmdl")));
+        var after = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.Equal((int?)before["undoSteps"], (int?)after["undoSteps"]);
+        Assert.Equal((long?)before["version"], (long?)after["version"]);
+        Assert.True((bool?)after["dirty"]);
+    }
+
+    [Fact]
+    public async Task QueuedDeploy_RechecksTheMirrorAfterAnotherClientsDeployment()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var primary = new RecordingPrimaryProvider
+        {
+            DuringDeploy = token =>
+            {
+                started.TrySetResult();
+                return finish.Task.WaitAsync(token);
+            }
+        };
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), primary: primary);
+        await using var editor = await shared.ConnectAsync("editor");
+        var config = await editor.RequestAsync("workspace.configure", new JsonObject
+        {
+            ["enabled"] = true,
+            ["server"] = "Design",
+            ["database"] = "Sandbox",
+            ["overwrite"] = true
+        });
+        var reviewed = new JsonObject { ["expectedWorkspace"] = config["result"]!["data"]!["workspace"]!.DeepClone() };
+        var id = await editor.SendAsync("workspace.deploy", reviewed.DeepClone().AsObject());
+        var other = new ServeSession(shared.Host);
+        other.Attach("second", null, (_, _) => { });
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            // Invoke directly so this request has reached its first incomplete await before we
+            // change the active mirror, just as a separate CLI process can do.
+            var queued = other.InvokeAsync("workspace.deploy", reviewed, CancellationToken.None);
+            shared.Host.Opener.SetWorkspaceMirror(new ModelReference(shared.ModelPath), ModelReference.Remote("Other", "Changed"));
+            finish.TrySetResult();
+            var stale = await Assert.ThrowsAsync<ProtocolException>(() => queued);
+            Assert.Equal("TOMIX_WORKSPACE_CHANGED", (string?)stale.ErrorData?["code"]);
+            Assert.NotNull((await editor.AnswerAsync(id))["result"]);
+            Assert.Single(primary.Deployments);
+        }
+        finally
+        {
+            finish.TrySetResult();
+            await other.DetachAsync();
+        }
+    }
 
     [Fact]
     public async Task AnEditByOneClient_ReachesTheOthers()
@@ -53,6 +450,530 @@ public sealed class SharedSessionTests
         Assert.Equal("web-1", first.ClientId);
         Assert.Equal("web-2", second.ClientId);
         Assert.Equal(["web-1", "web-2"], (await shared.StatusAsync())["clients"]!.AsArray().Select(id => (string?)id));
+    }
+
+    [Theory]
+    [InlineData("workspace.configure", false, false)]
+    [InlineData("workspace.configure", true, false)]
+    [InlineData("workspace.configure", false, true)]
+    [InlineData("workspace.configure", true, true)]
+    [InlineData("workspace.models", false, false)]
+    public async Task StalledWorkspaceCheck_ReleasesTheClientAndCannotEnableAMirror(string method, bool expire, bool deploy)
+    {
+        var catalog = new StalledXmlaCatalog();
+        var clock = new ManualTime();
+        await using var shared = await Shared.StartAsync(time: clock, remote: catalog);
+        await using var editor = await shared.ConnectAsync("editor");
+        var args = new JsonObject { ["server"] = "localhost:53001" };
+        if (method == "workspace.configure")
+        {
+            args["enabled"] = true;
+            args["database"] = "Sandbox";
+            args["overwrite"] = true;
+            if (deploy)
+            {
+                args["deploy"] = true;
+                args["expectedWorkspace"] = null;
+            }
+        }
+
+        var id = await editor.SendAsync(method, args);
+        try
+        {
+            await catalog.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            if (expire)
+                clock.Advance(TimeSpan.FromSeconds(90));
+            else
+                await editor.CancelAsync(id);
+
+            var answer = await editor.AnswerAsync(id).WaitAsync(TimeSpan.FromSeconds(3));
+            if (expire)
+                Assert.Contains("90 seconds", (string?)answer["error"]?["message"]);
+            else
+                Assert.Equal(-32800, (int?)answer["error"]?["code"]);
+            var status = await editor.RequestAsync("session.status");
+            Assert.NotNull(status["result"]);
+            Assert.Null(status["result"]!["data"]!["workspace"]);
+        }
+        finally
+        {
+            catalog.Release.TrySetResult();
+        }
+        await catalog.Returned.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Null((await editor.RequestAsync("session.status"))["result"]!["data"]!["workspace"]);
+    }
+
+    // XMLA can block synchronously before returning a Task, even after the caller cancels.
+    private sealed class StalledXmlaCatalog : IModelProvider, IServerCatalog
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Returned { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool CanOpen(ModelReference reference) => reference.IsRemote;
+        public bool CanList(ModelReference reference) => reference.IsRemote;
+        public Task<IModelSession> OpenAsync(ModelReference reference, CancellationToken token) => throw new NotSupportedException();
+        public Task<IReadOnlyList<ServerDatabaseInfo>> ListDatabasesAsync(ModelReference reference, CancellationToken token)
+        {
+            Entered.TrySetResult();
+            Release.Task.GetAwaiter().GetResult();
+            Returned.TrySetResult();
+            return Task.FromResult<IReadOnlyList<ServerDatabaseInfo>>([new("Sandbox")]);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task WorkspaceConfigure_DeploysTheSavedPrimaryBeforeEnablingTheReviewedMirror(bool missing, bool overwrite)
+    {
+        var primary = new RecordingPrimaryProvider { LocaleWarning = missing ? null : "The mirror retained its culture 'da-DK' (primary 'en-US')." };
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider { MissingDatabase = missing }, primary: primary);
+        await using var observer = await shared.ConnectAsync("observer");
+        await using var editor = await shared.ConnectAsync("editor");
+        await editor.RequestAsync("object.add", new JsonObject { ["path"] = "Sales/Unsaved", ["type"] = "Measure", ["expression"] = "1" });
+        var request = new JsonObject
+        {
+            ["enabled"] = true,
+            ["deploy"] = true,
+            ["server"] = "Design",
+            ["database"] = "Sandbox",
+            ["expectedWorkspace"] = null,
+            ["overwrite"] = overwrite,
+            ["progressToken"] = 42
+        };
+        var response = await editor.RequestAsync("workspace.configure", request);
+        var status = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.Equal(true, (bool?)status["dirty"]);
+        if (!missing && !overwrite)
+        {
+            Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)response["error"]?["data"]?["code"]);
+            Assert.Empty(primary.Deployments);
+            Assert.Null(status["workspace"]);
+            return;
+        }
+        Assert.Equal(true, (bool?)response["result"]?["data"]?["deployed"]);
+        Assert.Equal(primary.LocaleWarning, (string?)response["result"]?["data"]?["warning"]);
+        var target = Assert.Single(primary.Deployments);
+        Assert.Equal(!overwrite, target.CreateOnly);
+        Assert.Equal(ModelDeployOptions.Full, target.Options);
+        Assert.Equal((string?)status["workspace"]!["server"], target.Server);
+        Assert.Equal("Sandbox", target.Database);
+        var snapshot = Assert.Single(primary.Snapshots);
+        Assert.DoesNotContain(snapshot.Objects.Single(o => o.Name == "Sales").Children!, o => o.Name == "Unsaved");
+        var progress = await editor.NotificationsAsync("$/progress", 4);
+        Assert.All(progress, item => Assert.Equal(42, (int?)item["token"]));
+        Assert.Equal("deploying", (string?)progress[2]["stage"]);
+        Assert.Equal("Saving workspace settings…", (string?)progress[3]["message"]);
+        var changed = await observer.NotificationAsync("workspace.changed");
+        Assert.True(JsonNode.DeepEquals(response["result"]?["data"], changed));
+        Assert.False(observer.Received("$/progress"));
+    }
+
+    [Fact]
+    public async Task FailedInitialDeploy_KeepsThePreviousMirrorAndAllowsRetry()
+    {
+        var primary = new RecordingPrimaryProvider { Failure = new InvalidOperationException("Deployment rejected by XMLA") };
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), primary: primary);
+        await using var editor = await shared.ConnectAsync("editor");
+        var previous = await editor.RequestAsync("workspace.configure", new JsonObject
+        {
+            ["enabled"] = true,
+            ["server"] = "Old workspace",
+            ["database"] = "Previous",
+            ["overwrite"] = true
+        });
+        var oldTarget = previous["result"]!["data"]!["workspace"]!;
+        var request = new JsonObject
+        {
+            ["enabled"] = true,
+            ["deploy"] = true,
+            ["server"] = "New workspace",
+            ["database"] = "Next",
+            ["expectedWorkspace"] = oldTarget.DeepClone(),
+            ["overwrite"] = true
+        };
+        var refused = await editor.RequestAsync("workspace.configure", request.DeepClone().AsObject());
+        Assert.Equal("TOMIX_DEPLOY_FAILED", (string?)refused["error"]?["data"]?["code"]);
+        var state = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.True(JsonNode.DeepEquals(oldTarget, state["workspace"]));
+        Assert.Single(primary.Deployments);
+        primary.Failure = null;
+        var retried = await editor.RequestAsync("workspace.configure", request.DeepClone().AsObject());
+        Assert.Equal("Next", (string?)retried["result"]?["data"]?["workspace"]?["database"]);
+        var stale = await editor.RequestAsync("workspace.configure", request);
+        Assert.Equal("TOMIX_WORKSPACE_CHANGED", (string?)stale["error"]?["data"]?["code"]);
+        Assert.Equal(2, primary.Deployments.Count);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InitialDeploy_OutlivesTheProbeTimeoutAndRespectsExternalConnectionChanges(bool switchConnection)
+    {
+        var clock = new ManualTime();
+        var submitting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var primary = new RecordingPrimaryProvider
+        {
+            DuringDeploy = token =>
+            {
+                submitting.TrySetResult();
+                return finish.Task.WaitAsync(token);
+            }
+        };
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), primary: primary, time: clock);
+        await using var editor = await shared.ConnectAsync("editor");
+        var id = await editor.SendAsync("workspace.configure", new JsonObject
+        {
+            ["enabled"] = true,
+            ["deploy"] = true,
+            ["server"] = "Design",
+            ["database"] = "Sandbox",
+            ["expectedWorkspace"] = null,
+            ["overwrite"] = true
+        });
+        try
+        {
+            await submitting.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            clock.Advance(TimeSpan.FromMinutes(3));
+            if (switchConnection)
+                shared.Host.Opener.SetWorkspaceMirror(new ModelReference(shared.ModelPath), ModelReference.Remote("localhost:53002", "Changed"));
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
+        var reply = await editor.AnswerAsync(id);
+        Assert.Single(primary.Deployments);
+        if (switchConnection)
+        {
+            Assert.Equal("TOMIX_WORKSPACE_CHANGED", (string?)reply["error"]?["data"]?["code"]);
+            Assert.Contains("Deployed the saved primary", (string?)reply["error"]?["message"]);
+        }
+        else
+            Assert.Equal(true, (bool?)reply["result"]?["data"]?["deployed"]);
+        var state = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.Equal(switchConnection ? "Changed" : "Sandbox", (string?)state["workspace"]?["database"]);
+    }
+
+    [Fact]
+    public async Task WorkspaceConfigure_ReportsStagesOnlyToTheRequestingClient()
+    {
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider());
+        await using var observer = await shared.ConnectAsync("observer");
+        await using var editor = await shared.ConnectAsync("editor");
+        var target = new JsonObject
+        {
+            ["enabled"] = true,
+            ["server"] = "Design",
+            ["database"] = "Sandbox",
+            ["overwrite"] = true,
+            ["progressToken"] = 42
+        };
+        var response = await editor.RequestAsync("workspace.configure", target);
+
+        Assert.NotNull(response["result"]);
+        Assert.True(editor.Received("$/progress"));
+        var stages = await editor.NotificationsAsync("$/progress", 3);
+        Assert.All(stages, stage => Assert.Equal(42, (int?)stage["token"]));
+        Assert.Equal(["Reading the local model…", "Checking the mirror on the XMLA server…", "Saving workspace settings…"],
+            stages.Select(stage => (string?)stage["message"]));
+        await observer.NotificationAsync("workspace.changed");
+        Assert.False(observer.Received("$/progress"));
+    }
+
+    [Fact]
+    public async Task WorkspaceMirror_RequiresConfirmation_ThenQueriesOnlyTheReviewedDatabase()
+    {
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider());
+        await using var editor = await shared.ConnectAsync("editor");
+        var target = new JsonObject { ["enabled"] = true, ["server"] = "Design", ["database"] = "Sandbox" };
+        var refused = await editor.RequestAsync("workspace.configure", target.DeepClone().AsObject());
+        Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)refused["error"]?["data"]?["code"]);
+        target["overwrite"] = true;
+        var configured = await editor.RequestAsync("workspace.configure", target);
+        Assert.Equal(true, (bool?)configured["result"]?["data"]?["enabled"]);
+        var status = await editor.RequestAsync("session.status");
+        var mirror = status["result"]!["data"]!["workspace"]!;
+        Assert.Equal("Sandbox", (string?)mirror["database"]);
+
+        var query = new JsonObject { ["query"] = "EVALUATE ROW(\"value\", 1)", ["expectedWorkspace"] = mirror.DeepClone() };
+        var result = await editor.RequestAsync("query.run", query.DeepClone().AsObject());
+        Assert.Equal("Sandbox", (string?)result["result"]?["data"]?["database"]);
+        Assert.Equal("powerbi://api.powerbi.com/v1.0/myorg/Design", (string?)result["result"]?["data"]?["server"]);
+        await editor.RequestAsync("object.add", new JsonObject { ["path"] = "Sales/Workspace draft", ["type"] = "Measure", ["expression"] = "1" });
+        var table = Path.Combine(shared.ModelPath, "tables", "Sales.tmdl");
+        var refusedSave = await editor.RequestAsync("session.save", new JsonObject { ["expectedWorkspace"] = null });
+        Assert.Equal("TOMIX_WORKSPACE_CHANGED", (string?)refusedSave["error"]?["data"]?["code"]);
+        Assert.DoesNotContain("Workspace draft", File.ReadAllText(table));
+
+        // The real local provider has no token for the test mirror. Deploy fails before any network
+        // connection, after the reviewed save has written the primary and returned its sync outcome.
+        var saved = await editor.RequestAsync("session.save", new JsonObject { ["expectedWorkspace"] = mirror.DeepClone() });
+        var sync = saved["result"]?["data"]?["sync"];
+        Assert.Equal("failed", (string?)sync?["status"]);
+        Assert.Contains("Sandbox", (string?)sync?["target"]);
+        Assert.Contains("Workspace draft", File.ReadAllText(table));
+
+        await editor.RequestAsync("workspace.configure", new JsonObject { ["enabled"] = false });
+        var stale = await editor.RequestAsync("query.run", query);
+        Assert.Equal("TOMIX_WORKSPACE_CHANGED", (string?)stale["error"]?["data"]?["code"]);
+        var local = await editor.RequestAsync("query.run", new JsonObject { ["query"] = "EVALUATE {1}" });
+        Assert.Equal("TOMIX_QUERY_NO_REMOTE_TARGET", (string?)local["error"]?["data"]?["code"]);
+    }
+
+    [Theory]
+    [InlineData(true, "data.refresh", "Sales")]
+    [InlineData(false, "data.refresh", "Sales")]
+    [InlineData(true, "model.refresh", null)]
+    [InlineData(false, "model.refresh", null)]
+    public async Task Refresh_ProcessesTheReviewedServerScope_AndPreservesDrafts(bool primary, string method, string? table)
+    {
+        var target = ModelReference.Remote(ModelReference.NormalizeEndpoint("Design"), "Sandbox");
+        var provider = new MirrorProvider();
+        await using var shared = await Shared.StartAsync(remote: provider, decorate: primary
+            ? local => new TestLiveSession(local, target, new MirrorSession(target, 1, provider))
+            : null);
+        await using var editor = await shared.ConnectAsync("editor");
+        var refresh = new JsonObject();
+        if (table is not null)
+            refresh["table"] = table;
+        var withoutTarget = await editor.RequestAsync(method, refresh.DeepClone().AsObject());
+        Assert.Equal(-32602, (int?)withoutTarget["error"]?["code"]);
+        if (!primary)
+        {
+            refresh["expectedTarget"] = new JsonObject { ["server"] = target.Value, ["database"] = target.Database };
+            var local = await editor.RequestAsync(method, refresh.DeepClone().AsObject());
+            Assert.Equal("TOMIX_REFRESH_NO_REMOTE_TARGET", (string?)local["error"]?["data"]?["code"]);
+            await editor.RequestAsync("workspace.configure", new JsonObject
+            {
+                ["enabled"] = true,
+                ["server"] = "Design",
+                ["database"] = "Sandbox",
+                ["overwrite"] = true
+            });
+        }
+        await editor.RequestAsync("object.add", new JsonObject { ["path"] = "Sales/Draft", ["type"] = "Measure", ["expression"] = "1" });
+        var before = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.True((bool?)before["dirty"]);
+        var reviewed = before["dataTarget"]!.AsObject();
+        Assert.Equal(target.Value, (string?)reviewed["server"]);
+        Assert.Equal(target.Database, (string?)reviewed["database"]);
+
+        // Omitting a table must never escalate a table refresh to a whole-model operation.
+        // Likewise, a table restriction accidentally sent to model.refresh must not be ignored.
+        var wrongScope = new JsonObject { ["expectedTarget"] = reviewed.DeepClone() };
+        if (table is null)
+            wrongScope["table"] = "Sales";
+        var invalid = await editor.RequestAsync(method, wrongScope);
+        Assert.Equal(-32602, (int?)invalid["error"]?["code"]);
+        refresh["expectedTarget"] = new JsonObject { ["server"] = target.Value, ["database"] = "Other" };
+        var wrong = await editor.RequestAsync(method, refresh.DeepClone().AsObject());
+        Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)wrong["error"]?["data"]?["code"]);
+        Assert.Empty(provider.Refreshes);
+        var opens = provider.OpenCount;
+        refresh["expectedTarget"] = reviewed.DeepClone();
+        var result = (await editor.RequestAsync(method, refresh))["result"]?["data"];
+        Assert.Equal(target.Value, (string?)result?["server"]);
+        Assert.Equal(target.Database, (string?)result?["database"]);
+        Assert.Equal("full", (string?)result?["refreshType"]);
+        var call = Assert.Single(provider.Refreshes);
+        Assert.Equal(table is null ? [] : new[] { table }, call.Tables ?? []);
+        Assert.Empty(call.Partitions ?? []);
+        Assert.True(call.ApplyRefreshPolicy);
+        Assert.Equal("full", call.RefreshType);
+        Assert.Equal("Sandbox", call.Database);
+        Assert.Equal(opens + (primary ? 0 : 1), provider.OpenCount);
+        var after = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.True(JsonNode.DeepEquals(before, after));
+        Assert.DoesNotContain("measure Draft", File.ReadAllText(Path.Combine(shared.ModelPath, "tables", "Sales.tmdl")));
+    }
+
+    [Fact]
+    public async Task ModelRefresh_OnServerOpenedWithoutCatalog_ProcessesTheDisplayedDatabase()
+    {
+        var server = ModelReference.Remote("localhost:12345");
+        var provider = new MirrorProvider();
+        await using var shared = await Shared.StartAsync(remote: provider, decorate: local =>
+            new TestLiveSession(local, server, new MirrorSession(server, 1, provider)));
+        await using var editor = await shared.ConnectAsync("editor");
+        var target = (await editor.RequestAsync("session.status"))["result"]!["data"]!["dataTarget"]!;
+        var database = (string?)target["database"];
+        Assert.False(string.IsNullOrWhiteSpace(database));
+
+        var response = await editor.RequestAsync("model.refresh", new JsonObject { ["expectedTarget"] = target.DeepClone() });
+
+        Assert.Equal(database, (string?)response["result"]?["data"]?["database"]);
+        Assert.Equal(database, Assert.Single(provider.Refreshes).Database);
+        Assert.Equal(0, provider.OpenCount);
+    }
+
+    [Theory]
+    [InlineData(true, "model.refresh")]
+    [InlineData(false, "model.refresh")]
+    [InlineData(true, "data.refresh")]
+    [InlineData(false, "data.refresh")]
+    public async Task Refresh_StreamsProgressToItsRequester_AndCancelsTheRunningProvider(bool primary, string method)
+    {
+        var target = ModelReference.Remote(ModelReference.NormalizeEndpoint("Design"), "Sandbox");
+        var reported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new MirrorProvider
+        {
+            DuringRefresh = (progress, token) =>
+            {
+                progress?.Report(new RefreshProgress("Sales", 0, "query", false, "Q1"));
+                progress?.Report(new RefreshProgress("Products", 25, "read", false));
+                progress?.Report(new RefreshProgress("Sales", 150, "done", true, "Q1"));
+                progress?.Report(new RefreshProgress("", null, "commit", true));
+                reported.TrySetResult(progress is not null);
+                return finish.Task.WaitAsync(token);
+            }
+        };
+        await using var shared = await Shared.StartAsync(remote: provider, decorate: primary
+            ? local => new TestLiveSession(local, target, new MirrorSession(target, 1, provider))
+            : null);
+        await using var editor = await shared.ConnectAsync("editor");
+        await using var observer = await shared.ConnectAsync("observer");
+        if (!primary)
+        {
+            var configured = await editor.RequestAsync("workspace.configure", new JsonObject
+            {
+                ["enabled"] = true,
+                ["server"] = target.Value,
+                ["database"] = target.Database,
+                ["overwrite"] = true
+            });
+            Assert.NotNull(configured["result"]);
+        }
+        var reviewed = (await editor.RequestAsync("session.status"))["result"]!["data"]!["dataTarget"]!;
+        JsonNode progressToken = primary ? JsonValue.Create("refresh-1") : JsonValue.Create(104);
+        var request = new JsonObject { ["expectedTarget"] = reviewed.DeepClone(), ["progressToken"] = progressToken };
+        if (method == "data.refresh") request["table"] = "Sales";
+        var id = await editor.SendAsync(method, request);
+        try
+        {
+            Assert.True(await reported.Task.WaitAsync(TimeSpan.FromSeconds(5)), "The refresh provider did not receive a progress listener.");
+            var updates = await editor.NotificationsAsync("$/progress", 4);
+            Assert.All(updates, update =>
+            {
+                Assert.True(JsonNode.DeepEquals(progressToken, update["token"]));
+                Assert.False(string.IsNullOrWhiteSpace((string?)update["message"]));
+            });
+            Assert.Collection(updates.Select(update => update["refresh"]!.AsObject()),
+                update => AssertUpdate(update, "Sales", "Q1", "query", 0, false),
+                update => AssertUpdate(update, "Products", null, "read", 25, false),
+                update => AssertUpdate(update, "Sales", "Q1", "done", 150, true),
+                update => AssertUpdate(update, null, null, "commit", null, true));
+
+            // The provider stays in WaitAsync until the request token reaches it.
+            await editor.CancelAsync(id);
+            var answer = await editor.AnswerAsync(id).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(-32800, (int?)answer["error"]?["code"]);
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
+        var afterCancel = (await editor.RequestAsync("session.status"))["result"]!["data"]!["dataTarget"];
+        Assert.True(JsonNode.DeepEquals(reviewed, afterCancel));
+
+        // A second client on the same host also uses refresh without opting in to progress.
+        Assert.NotNull((await observer.RequestAsync("model.refresh", new JsonObject { ["expectedTarget"] = reviewed.DeepClone() }))["result"]);
+        Assert.False(observer.Received("$/progress"));
+
+        static void AssertUpdate(JsonObject update, string? table, string? partition, string phase, long? rows, bool completed)
+        {
+            Assert.Equal(table, (string?)update["table"]);
+            Assert.Equal(partition, (string?)update["partition"]);
+            Assert.Equal(phase, (string?)update["phase"]);
+            Assert.Equal(rows, (long?)update["rowsRead"]);
+            Assert.Equal(completed, (bool?)update["completed"]);
+        }
+    }
+
+    // Keep the real TMDL primary and record what the one-shot deploy sends instead of opening XMLA.
+    private sealed class RecordingPrimaryProvider : IModelProvider, ILiveModelProvider
+    {
+        private readonly TmdlModelProvider _provider = new();
+        public List<ModelDeployRequest> Deployments { get; } = [];
+        public List<ModelDeployRequest> Plans { get; } = [];
+        public List<ModelSnapshot> Snapshots { get; } = [];
+        public ModelSnapshot? Target { get; set; }
+        public int DisposedSessions { get; private set; }
+        public Exception? Failure { get; set; }
+        public string? LocaleWarning { get; init; }
+        public Func<CancellationToken, Task>? DuringDeploy { get; init; }
+        public bool CanOpen(ModelReference reference) => _provider.CanOpen(reference);
+        public Task<ILiveModelSession> OpenLiveAsync(ModelReference reference, CancellationToken token)
+            => _provider.OpenLiveAsync(reference, token);
+        public async Task<IModelSession> OpenAsync(ModelReference reference, CancellationToken token)
+            => new RecordingSession(await _provider.OpenAsync(reference, token), this);
+
+        private sealed class RecordingSession(IModelSession inner, RecordingPrimaryProvider recorder) : IModelSession, IModelDeploySession
+        {
+            public string SourcePath => inner.SourcePath;
+            public ValueTask DisposeAsync()
+            {
+                recorder.DisposedSessions++;
+                return inner.DisposeAsync();
+            }
+            public Task<ModelSummary> GetSummaryAsync(CancellationToken token) => inner.GetSummaryAsync(token);
+            public Task<ModelSnapshot> GetSnapshotAsync(CancellationToken token) => inner.GetSnapshotAsync(token);
+            public Task<string> GenerateScriptAsync(ModelDeployRequest request, CancellationToken token) => throw new NotSupportedException();
+            public async Task<ModelDeployPlan> GeneratePlanAsync(ModelDeployRequest request, CancellationToken token)
+            {
+                recorder.Plans.Add(request);
+                return new(recorder.Target is not null, recorder.Target, await inner.GetSnapshotAsync(token), request.Database);
+            }
+            public async Task<ModelDeployResult> DeployAsync(ModelDeployRequest request, CancellationToken token)
+            {
+                recorder.Deployments.Add(request);
+                recorder.Snapshots.Add(await inner.GetSnapshotAsync(token));
+                if (recorder.DuringDeploy is { } duringDeploy) await duringDeploy(token);
+                if (recorder.Failure is { } failure) throw failure;
+                return new ModelDeployResult(request.Server, request.Database!, "deployed", 10) { LocaleWarning = recorder.LocaleWarning };
+            }
+        }
+    }
+
+    private sealed class MirrorProvider(int rowCount = 1) : IModelProvider
+    {
+        public List<ModelRefreshRequest> Refreshes { get; } = [];
+        public bool MissingDatabase { get; init; }
+        public Func<IProgress<RefreshProgress>?, CancellationToken, Task>? DuringRefresh { get; init; }
+        public int OpenCount { get; private set; }
+        public bool CanOpen(ModelReference reference) => reference.IsRemote;
+        public Task<IModelSession> OpenAsync(ModelReference reference, CancellationToken cancellationToken)
+        {
+            OpenCount++;
+            if (MissingDatabase)
+                throw new ModelConnectionException(ModelConnectionFailureKind.DatabaseNotFound, "Database not found.");
+            return Task.FromResult<IModelSession>(new MirrorSession(reference, rowCount, this));
+        }
+    }
+
+    private sealed class MirrorSession(ModelReference target, int rowCount, MirrorProvider provider) : IModelSession, IModelQuerySession, IModelRefreshSession
+    {
+        public async Task<ModelRefreshResult> RefreshAsync(ModelRefreshRequest request, IProgress<RefreshProgress>? progress, TextWriter? traceWriter, CancellationToken cancellationToken)
+        {
+            provider.Refreshes.Add(request);
+            if (provider.DuringRefresh is { } duringRefresh)
+                await duringRefresh(progress, cancellationToken);
+            return new ModelRefreshResult(target.Value, target.Database ?? request.Database!, request.RefreshType, 42, [], null);
+        }
+        public string GenerateRefreshScript(ModelRefreshRequest request) => throw new NotSupportedException();
+        public string SourcePath => target.Value;
+        public Task<ModelSummary> GetSummaryAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<ModelSnapshot> GetSnapshotAsync(CancellationToken cancellationToken) => Task.FromResult(new ModelSnapshot("Sandbox", 1600, []));
+        public Task<ModelQueryResult> ExecuteQueryAsync(ModelQueryRequest request, TextWriter? traceWriter, CancellationToken cancellationToken)
+        {
+            var count = Math.Min(rowCount, request.MaxRows ?? rowCount);
+            return Task.FromResult(new ModelQueryResult(target.Value, target.Database!, [new QueryColumn("value", "int64")],
+                [.. Enumerable.Range(1, count).Select(i => (IReadOnlyList<object?>)[(long)i])], count < rowCount, 1));
+        }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Fact]
@@ -147,7 +1068,7 @@ public sealed class SharedSessionTests
             var opener = new SessionOpener(Providers, services.State, services.Staging);
             var (opened, failure) = await opener.TryOpenAsync(opener.Resolve(model.Path, null, null), showSpinner: false, CancellationToken.None);
             Assert.True(opened is not null, failure?.Message);
-            await using var session = new UnreachableSession(opened);
+            await using var session = new TestLiveSession(opened);
             var host = new SessionHost((_, _) => new RootCommand(), opener, TextWriter.Null, session);
 
             Assert.Equal(false, (bool?)JsonNode.Parse(host.Status)!["sourceUnavailable"]);
@@ -347,11 +1268,11 @@ public sealed class SharedSessionTests
         }
     }
 
-    /// <summary>A real session whose <see cref="ILiveModelSession.SourceUnavailable"/> the test sets.</summary>
-    private sealed class UnreachableSession(ILiveModelSession inner) : ILiveModelSession
+    /// <summary>Wraps the real sample session, optionally exposing the test server's refresh capability.</summary>
+    private sealed class TestLiveSession(ILiveModelSession inner, ModelReference? target = null, IModelSession? refreshView = null) : ILiveModelSession
     {
         public bool SourceUnavailable { get; set; }
-        public ModelReference Reference => inner.Reference;
+        public ModelReference Reference => target ?? inner.Reference;
         public SessionState State => inner.State;
         public bool IsDirty => inner.IsDirty;
         public long Version => inner.Version;
@@ -374,7 +1295,11 @@ public sealed class SharedSessionTests
         }
 
         public Task<LiveModelSnapshot> GetLiveSnapshotAsync(CancellationToken cancellationToken) => inner.GetLiveSnapshotAsync(cancellationToken);
-        public Task<ILiveSessionLease> LeaseAsync(LiveLeaseOptions options, CancellationToken cancellationToken) => inner.LeaseAsync(options, cancellationToken);
+        public async Task<ILiveSessionLease> LeaseAsync(LiveLeaseOptions options, CancellationToken cancellationToken)
+        {
+            var lease = await inner.LeaseAsync(options, cancellationToken);
+            return refreshView is not null && options.Label is "data.refresh" or "model.refresh" ? new RefreshLease(lease, refreshView) : lease;
+        }
         public Task<ILiveSessionLease> BeginTransactionAsync(LiveLeaseOptions options, CancellationToken cancellationToken) => inner.BeginTransactionAsync(options, cancellationToken);
         public Task<ModelChangeBatch?> UndoAsync(string? client, CancellationToken cancellationToken) => inner.UndoAsync(client, cancellationToken);
         public Task<ModelChangeBatch?> RedoAsync(string? client, CancellationToken cancellationToken) => inner.RedoAsync(client, cancellationToken);
@@ -382,6 +1307,17 @@ public sealed class SharedSessionTests
         public Task<ModelChangeBatch> ReloadAsync(string? client, CancellationToken cancellationToken) => inner.ReloadAsync(client, cancellationToken);
         public Task<ModelSummary> GetSummaryAsync(CancellationToken cancellationToken) => inner.GetSummaryAsync(cancellationToken);
         public Task<ModelSnapshot> GetSnapshotAsync(CancellationToken cancellationToken) => inner.GetSnapshotAsync(cancellationToken);
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    private sealed class RefreshLease(ILiveSessionLease inner, IModelSession view) : ILiveSessionLease
+    {
+        public IModelSession Session => view;
+        public string Transaction => inner.Transaction;
+        public long BaseVersion => inner.BaseVersion;
+        public bool IsJoined => inner.IsJoined;
+        public Task<ModelChangeBatch?> CommitAsync(CancellationToken cancellationToken) => inner.CommitAsync(cancellationToken);
+        public Task RollbackAsync(CancellationToken cancellationToken) => inner.RollbackAsync(cancellationToken);
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
@@ -470,6 +1406,45 @@ public sealed class SharedSessionTests
     }
 
     [Fact]
+    public async Task EditorBundle_LoadsRelativeAssetsWithTheToken_AndKeepsTheSessionOrigin()
+    {
+        using var bundle = new TempDir();
+        File.WriteAllText(Path.Combine(bundle.Path, "index.html"), "<title>Model editor</title>");
+        Directory.CreateDirectory(Path.Combine(bundle.Path, "assets"));
+        File.WriteAllText(Path.Combine(bundle.Path, "assets", "app.js"), "export {};");
+        await using var shared = await Shared.StartAsync(webRoot: bundle.Path);
+        var directory = $"/desktop/{shared.Token}/";
+
+        using var page = await shared.Http.GetAsync($"/?token={shared.Token}");
+        Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
+        Assert.Equal(directory + "?token=" + shared.Token, page.Headers.Location?.OriginalString);
+        using var editor = await shared.Http.GetAsync(directory);
+        Assert.Contains("Model editor", await editor.Content.ReadAsStringAsync());
+        Assert.Contains("script-src 'self'", editor.Headers.GetValues("Content-Security-Policy").Single());
+        using var script = await shared.Http.GetAsync(directory + "assets/app.js");
+        Assert.Equal("text/javascript", script.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("no-referrer", script.Headers.GetValues("Referrer-Policy").Single());
+        using var refused = await shared.Http.GetAsync("/desktop/wrong/assets/app.js");
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        using var hidden = await shared.Http.GetAsync(directory + "assets/private.json");
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+    }
+
+    [Fact]
+    public async Task QueryRun_RejectsALocalModelAndInvalidLimits()
+    {
+        await using var shared = await Shared.StartAsync();
+        await using var web = await shared.ConnectAsync("desktop");
+        var parameters = new JsonObject { ["query"] = "EVALUATE ROW(\"n\", 1)", ["maxRows"] = 1 };
+        var local = await web.RequestAsync("query.run", parameters);
+        Assert.Equal("TOMIX_QUERY_NO_REMOTE_TARGET", (string?)local["error"]!["data"]!["code"]);
+
+        parameters["maxRows"] = 0;
+        var invalid = await web.RequestAsync("query.run", (JsonObject)parameters.DeepClone());
+        Assert.Equal(-32602, (int?)invalid["error"]!["code"]);
+    }
+
+    [Fact]
     public async Task TheServeRelay_MakesAStdioClient_OneMoreClientOfTheSharedSession()
     {
         await using var shared = await Shared.StartAsync();
@@ -536,6 +1511,46 @@ public sealed class SharedSessionTests
         var status = await shared.StatusAsync();
         Assert.Equal("dirty", (string?)status["state"]);
         Assert.Equal(["web-1"], status["clients"]!.AsArray().Select(id => (string?)id));
+    }
+
+    [Theory]
+    [InlineData(1, 1, 1, false)]
+    [InlineData(2, 1, 1, true)]
+    [InlineData(1001, 1001, 1000, false)]
+    public async Task McpQuery_ReturnsRowsAndSharesThemWithSubscribedEditors(int available, int limit, int previewCount, bool truncated)
+    {
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(available));
+        await using var editor = await shared.ConnectAsync("editor", new JsonObject { ["queryResults"] = true });
+        await using var other = await shared.ConnectAsync("other");
+        const string query = "EVALUATE ROW(\"value\", 1)";
+        var target = new JsonObject { ["enabled"] = true, ["server"] = "Design", ["database"] = "Sandbox", ["overwrite"] = true };
+        await editor.RequestAsync("workspace.configure", target);
+
+        var local = await editor.RequestAsync("query.run", new JsonObject { ["query"] = query });
+        Assert.NotNull(local["result"]);
+        Assert.False(editor.Received("query.completed"));
+
+        var run = await shared.McpAsync(shared.ModelPath, McpCommandTests.Initialize(name: "agent"),
+            McpCommandTests.Call(2, "query_run", new JsonObject { ["query"] = query, ["maxRows"] = 0 }),
+            McpCommandTests.Call(3, "query_run", new JsonObject { ["query"] = query, ["maxRows"] = limit }));
+        Assert.Equal("TOMIX_MCP_INVALID_ARGUMENT", (string?)run.ToolError(2)["code"]);
+        var result = run.Tool(3)["data"]!;
+        Assert.Equal("Sandbox", (string?)result["database"]);
+        Assert.Equal(limit, result["rows"]!.AsArray().Count);
+        Assert.Equal(truncated, (bool?)result["truncated"]);
+        var completed = await editor.NotificationAsync("query.completed");
+        Assert.Equal("agent-1", (string?)completed["client"]);
+        Assert.Equal(query, (string?)completed["query"]);
+        var preview = completed["result"]!;
+        Assert.Equal((string?)result["database"], (string?)preview["database"]);
+        Assert.True(JsonNode.DeepEquals(result["columns"], preview["columns"]));
+        Assert.Equal(previewCount, preview["rows"]!.AsArray().Count);
+        Assert.Equal(previewCount, (int?)preview["rowCount"]);
+        Assert.Equal(previewCount, (int)preview["rows"]![previewCount - 1]![0]!);
+        Assert.Equal(truncated || limit > previewCount, (bool?)preview["truncated"]);
+        await other.RequestAsync("session.status");
+        Assert.False(other.Received("query.completed"));
+        Assert.Equal("clean", (string?)(await shared.StatusAsync())["state"]);
     }
 
     [Fact]
@@ -616,6 +1631,41 @@ public sealed class SharedSessionTests
         Assert.Contains(
             Directory.EnumerateFiles(shared.ModelPath, "*.tmdl", SearchOption.AllDirectories),
             file => File.ReadAllText(file).Contains("SavedByRoute", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ARoutedSave_ValidatesParameterEditsAgainstTheLiveModel_AndKeepsSettingsOnMirrorFailure()
+    {
+        await using var shared = await Shared.StartAsync(remote: new MirrorProvider(), modelName: "deploy-qa");
+        await using var editor = await shared.ConnectAsync("editor");
+        var primary = new ModelReference(shared.ModelPath);
+        var mirror = ModelReference.Remote("powerbi://api.powerbi.com/v1.0/myorg/Design", "Sandbox");
+        var settings = shared.Host.Opener.MirrorParameters;
+        shared.Host.Opener.SetWorkspaceMirror(primary, mirror);
+        settings.Write(primary, mirror, new Dictionary<string, string> { ["Environment"] = "previous" });
+        var expressions = Path.Combine(shared.ModelPath, "expressions.tmdl");
+        var before = File.ReadAllText(expressions);
+        var edit = await editor.RequestAsync("object.set", new JsonObject
+        {
+            ["path"] = "Expressions/Environment",
+            ["set"] = new JsonObject { ["expression"] = "false meta [IsParameterQuery=true, Type=\"Logical\"]" }
+        });
+        Assert.NotNull(edit["result"]);
+
+        var invalid = await shared.RouteAsync("save", "--parameter", "Environment=staging", "--error-format", "json");
+        Assert.Equal(2, invalid.ExitCode);
+        Assert.Equal("TOMIX_MIRROR_PARAMETER_INVALID", (string?)JsonNode.Parse(invalid.Stderr)!["code"]);
+        Assert.Equal(before, File.ReadAllText(expressions));
+
+        // The local provider has no token for this mirror. It saves the draft and reports
+        // the failed sync without contacting XMLA or committing the proposed override.
+        var synced = await shared.RouteAsync("save", "--parameter", "Environment=true", "--output-format", "json");
+        Assert.Equal(1, synced.ExitCode);
+        var sync = JsonNode.Parse(synced.Stdout)!["data"]!["sync"]!;
+        Assert.Equal("failed", (string?)sync["status"]);
+        Assert.Contains("Sandbox", (string?)sync["target"]);
+        Assert.Contains("false meta", File.ReadAllText(expressions));
+        Assert.Equal("previous", settings.Read(primary, mirror).Values["Environment"]);
     }
 
     [Fact]
@@ -841,24 +1891,32 @@ public sealed class SharedSessionTests
         public SessionHost Host => _host;
 
         /// <param name="time">The clock of the diagnostics delay; the real one when <c>null</c>.</param>
-        public static async Task<Shared> StartAsync(TimeProvider? time = null)
+        /// <param name="webRoot">Optional built editor directory.</param>
+        /// <param name="remote">Optional provider for a remote workspace mirror.</param>
+        /// <param name="workspaces">Remote discovery catalog.</param>
+        /// <param name="decorate">Optional server capabilities for the sample's live session.</param>
+        public static async Task<Shared> StartAsync(TimeProvider? time = null, string? webRoot = null, IModelProvider? remote = null,
+            IWorkspaceCatalog? workspaces = null, Func<ILiveModelSession, ILiveModelSession>? decorate = null,
+            RecordingPrimaryProvider? primary = null, string modelName = SampleModel.DefaultName)
         {
-            var model = SampleModel.CopyToTemp();
+            var model = SampleModel.CopyToTemp(modelName);
             var log = TextWriter.Synchronized(new StringWriter());
             var routing = ConsoleRouting.Install(log);
             var services = TestServices.Create();
             var formatter = new CompositeExpressionFormatterClient([new OfflineDaxFormatterClient()]);
-            var opener = new SessionOpener(Providers, services.State, services.Staging);
+            IReadOnlyList<IModelProvider> local = primary is null ? Providers : [primary, new TomFileModelProvider()];
+            IReadOnlyList<IModelProvider> providers = remote is null ? local : [.. local, remote];
+            var opener = new SessionOpener(providers, services.State, services.Staging);
             var (session, failure) = await opener.TryOpenAsync(opener.Resolve(model.Path, null, null), showSpinner: false, CancellationToken.None);
             Assert.True(session is not null, failure?.Message);
             var host = new SessionHost(
-                (scope, commands) => Program.BuildSessionRootCommand(scope, commands, Providers, formatter, services, httpClient: null),
+                (scope, commands) => Program.BuildSessionRootCommand(scope, commands, providers, formatter, services, httpClient: null, workspaceCatalog: workspaces),
                 opener,
                 log,
-                session,
+                decorate?.Invoke(session) ?? session,
                 time);
             var token = UiHost.NewToken();
-            var endpoint = await WebEndpoint.StartAsync(host, "test", port: 80, token, CancellationToken.None, web => web.UseTestServer());
+            var endpoint = await WebEndpoint.StartAsync(host, "test", port: 80, token, CancellationToken.None, web => web.UseTestServer(), webRoot);
             return new Shared(model, routing, host, endpoint, token, services);
         }
 
@@ -900,9 +1958,7 @@ public sealed class SharedSessionTests
             root.Subcommands.Remove(root.Subcommands.Single(command => command.Name == "mcp"));
             var formatter = new CompositeExpressionFormatterClient([new OfflineDaxFormatterClient()]);
             root.Subcommands.Add(new McpCommand(
-                Providers,
-                _services.State,
-                _services.Staging,
+                new SessionOpener(Providers, _services.State, _services.Staging),
                 "test",
                 (scope, commands) => Program.BuildSessionRootCommand(scope, commands, Providers, formatter, _services, httpClient: null),
                 _registry,
@@ -993,6 +2049,17 @@ public sealed class SharedSessionTests
                 message["params"] = parameters;
             await socket.SendAsync(Encoding.UTF8.GetBytes(message.ToJsonString()), WebSocketMessageType.Text, endOfMessage: true, CancellationToken.None);
             return id;
+        }
+
+        public async Task CancelAsync(int id)
+        {
+            var message = new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "$/cancelRequest",
+                ["params"] = new JsonObject { ["id"] = id }
+            };
+            await socket.SendAsync(Encoding.UTF8.GetBytes(message.ToJsonString()), WebSocketMessageType.Text, true, CancellationToken.None);
         }
 
         public Task<JsonObject> AnswerAsync(int id)

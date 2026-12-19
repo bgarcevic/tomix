@@ -23,6 +23,9 @@ interface EngineError {
     // 1-based and inclusive (the offending token's last character); null when only a start is known.
     readonly endLine: number | null;
     readonly endColumn: number | null;
+    // UTF-16 offsets for editors. The display columns above can count graphemes.
+    readonly start: number | null;
+    readonly length: number | null;
 }
 
 interface FormatRequest {
@@ -190,7 +193,8 @@ function toEngineError(error: unknown, text?: string): EngineError {
     // String(error) throw.
     const message = messageOf(inner) ?? messageOf(error) ?? Object.prototype.toString.call(error);
     // A parse error that ran out of tokens has no found token: it points at the end of the input.
-    const span = kind === "internal" ? undefined : (spanOf(inner) ?? (kind === "parse" ? endOf(text) : undefined));
+    const span = kind === "internal" ? undefined : (spanOf(inner, text) ?? (kind === "parse" ? endOf(text) : undefined));
+    const start = span?.start.offset;
     return {
         kind,
         code: kind === "internal" ? null : codeOf(inner),
@@ -199,6 +203,9 @@ function toEngineError(error: unknown, text?: string): EngineError {
         column: span ? span.start.column + 1 : null,
         endLine: span?.end ? span.end.lineNumber + 1 : null,
         endColumn: span?.end ? span.end.column : null,
+        start: start ?? null,
+        length: start === undefined || text === undefined ? null
+            : Math.max(0, Math.min(text.length, span?.end?.offset ?? start + 1) - start),
     };
 }
 
@@ -213,10 +220,11 @@ function endOf(text: string | undefined): Span | undefined {
         return undefined;
     }
 
-    const lines = text.trimEnd().split(/\r\n|\r|\n/);
+    const trimmed = text.trimEnd();
+    const lines = trimmed.split(/\r\n|\r|\n/);
     const lineNumber = lines.length - 1;
     const column = Math.max(0, lines[lineNumber].length - 1);
-    return { start: { lineNumber, column } };
+    return { start: { lineNumber, column, offset: Math.max(0, trimmed.length - 1) } };
 }
 
 // Upstream LexError calls `Object.setPrototypeOf(this, LexError)` (missing `.prototype`), so the
@@ -288,6 +296,7 @@ function codeOf(error: unknown): string | null {
 
 interface Position {
     readonly lineNumber: number;
+    readonly offset: number | undefined;
     // 0-based start column, or for an end position the 0-based exclusive end (= 1-based inclusive).
     readonly column: number;
 }
@@ -301,34 +310,37 @@ interface Span {
 // or `graphemePosition`) and/or the offending token (`foundToken.token`, `firstUnusedToken`,
 // `startToken`, `token`, `missingOptionalToken`). The grapheme position is the better start
 // (it counts characters, not UTF-16 code units); the token supplies the end.
-function spanOf(error: unknown): Span | undefined {
+function spanOf(error: unknown, text: string | undefined): Span | undefined {
     if (error === null || typeof error !== "object") {
         return undefined;
     }
 
     const candidate = error as Record<string, unknown>;
     const token = tokenOf(candidate);
-    const grapheme = graphemeOf(candidate.positionStart) ?? graphemeOf(candidate.graphemePosition);
+    const grapheme = graphemeOf(candidate.positionStart, text) ?? graphemeOf(candidate.graphemePosition, text);
     const foundColumn = (candidate.foundToken as { columnNumber?: unknown } | undefined)?.columnNumber;
 
-    const start =
-        grapheme ??
-        (token && typeof foundColumn === "number"
-            ? { lineNumber: token.positionStart.lineNumber, column: foundColumn }
-            : token
-              ? { lineNumber: token.positionStart.lineNumber, column: token.positionStart.lineCodeUnit }
-              : undefined);
+    const tokenStart = token && {
+        lineNumber: token.positionStart.lineNumber,
+        column: typeof foundColumn === "number" ? foundColumn : token.positionStart.lineCodeUnit,
+        offset: token.positionStart.codeUnit,
+    };
+    const start = grapheme ?? tokenStart;
     if (!start) {
         return undefined;
     }
 
-    const end = token ? { lineNumber: token.positionEnd.lineNumber, column: token.positionEnd.lineCodeUnit } : undefined;
+    const end = token && {
+        lineNumber: token.positionEnd.lineNumber,
+        column: token.positionEnd.lineCodeUnit,
+        offset: token.positionEnd.codeUnit,
+    };
     return { start, end };
 }
 
 interface TokenLike {
-    readonly positionStart: { readonly lineNumber: number; readonly lineCodeUnit: number };
-    readonly positionEnd: { readonly lineNumber: number; readonly lineCodeUnit: number };
+    readonly positionStart: PQP.Language.Token.TokenPosition;
+    readonly positionEnd: PQP.Language.Token.TokenPosition;
 }
 
 function tokenOf(error: Record<string, unknown>): TokenLike | undefined {
@@ -352,11 +364,20 @@ function isToken(value: unknown): value is TokenLike {
     );
 }
 
-function graphemeOf(value: unknown): Position | undefined {
-    const position = value as { lineNumber?: unknown; columnNumber?: unknown } | null | undefined;
-    return typeof position?.lineNumber === "number" && typeof position.columnNumber === "number"
-        ? { lineNumber: position.lineNumber, column: position.columnNumber }
-        : undefined;
+function graphemeOf(value: unknown, text: string | undefined): Position | undefined {
+    const position = value as Partial<PQP.StringUtils.GraphemePosition> | null | undefined;
+    if (typeof position?.lineNumber !== "number" || typeof position.columnNumber !== "number") return undefined;
+    let offset = position.codeUnit;
+    if (offset === undefined && text !== undefined && typeof position.lineCodeUnit === "number") {
+        // A per-line lexer error has no document offset. Each parser line break ends at one
+        // of these characters (including CRLF), as in the upstream lexer's splitOnLineTerminators.
+        const newlines = /[\n\u2028\u2029]/g;
+        for (let line = 0; line < position.lineNumber; line++) {
+            if (!newlines.exec(text)) return undefined;
+        }
+        offset = newlines.lastIndex + position.lineCodeUnit;
+    }
+    return { lineNumber: position.lineNumber, column: position.columnNumber, offset };
 }
 
 (globalThis as Record<string, unknown>).TomixM = Object.freeze({ version, format, diagnose, references });

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Tomix.Core.Authentication;
 
 /// <summary>
@@ -15,4 +17,9 @@ public sealed record AuthIdentity(
     DateTimeOffset? ExpiresOn,
     string Storage,
     string? TokenAccount = null,
-    string? TokenTenantId = null);
+    string? TokenTenantId = null)
+{
+    // Status can require Microsoft sign-in even before the last token's recorded expiry.
+    [JsonIgnore]
+    public bool RequiresInteraction { get; init; }
+}

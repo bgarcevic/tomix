@@ -203,16 +203,77 @@ public sealed class ServeCommandTests
     }
 
     [Fact]
+    public void SnapshotAndEditableDetailsIncludeRelationshipsSharedExpressionsAndTypedPartitions()
+    {
+        using var model = SampleModel.CopyToTemp("deploy-qa");
+        var run = ServeModel(model.Path, Initialize(),
+            Request(2, "object.add", new JsonObject { ["path"] = "Sales/Sales", ["type"] = "Measure", ["expression"] = "1" }),
+            Request(3, "object.get", new JsonObject { ["path"] = "Relationships/Sales_Customers", ["editable"] = true }),
+            Request(4, "object.get", new JsonObject { ["path"] = "Expressions/Environment", ["editable"] = true }),
+            Request(5, "object.get", new JsonObject { ["path"] = "Sales/Sales", ["type"] = "Partition", ["editable"] = true }),
+            Request(6, "session.snapshot"));
+        var objects = run.Result(6)["data"]!["objects"]!.AsArray();
+        Assert.Contains(objects, node => (string?)node!["path"] == "Relationships/Sales_Customers" && (string?)node["type"] == "Relationship");
+        Assert.Contains(objects, node => (string?)node!["path"] == "Expressions/Environment" && (string?)node["type"] == "Expression");
+        Assert.Equal(2, objects.Count(node => (string?)node!["path"] == "Sales/Sales"));
+        var partition = objects.Single(node => (string?)node!["path"] == "Sales/Sales" && (string?)node["type"] == "Partition")!;
+
+        var rel = run.Result(3)["data"]!;
+        Assert.Equal("Sales_Customers", (string?)rel["relationshipName"]);
+        Assert.Contains("isActive", rel["writableProperties"]!.AsArray().Select(key => (string?)key));
+        Assert.DoesNotContain("fromColumn", rel["writableProperties"]!.AsArray().Select(key => (string?)key));
+        var m = run.Result(4)["data"]!;
+        Assert.Contains("development", (string?)m["properties"]!["expression"]);
+        Assert.Contains("expression", m["writableProperties"]!.AsArray().Select(key => (string?)key));
+        var part = run.Result(5)["data"]!;
+        Assert.Equal((string?)partition["id"], (string?)part["id"]);
+        Assert.Equal("Partition", (string?)part["type"]);
+        Assert.DoesNotContain("retainDataTillForceCalculate", part["writableProperties"]!.AsArray().Select(key => (string?)key));
+    }
+
+    [Fact]
+    public void EditableModelChoices_AllowChangingACompatibleFileLevelAndReopeningIt()
+    {
+        using var model = SampleModel.CopyToTemp();
+        foreach (var target in new[] { "1604", "1601" })
+        {
+            var run = ServeModel(model.Path, Initialize(),
+                Request(2, "object.get", new JsonObject { ["path"] = ".", ["editable"] = true }),
+                Request(3, "object.set", new JsonObject { ["path"] = ".", ["set"] = new JsonObject { ["compatibilityLevel"] = target } }),
+                Request(4, "session.save"));
+            Assert.Contains(target, run.Result(2)["data"]!["propertyChoices"]!["compatibilityLevel"]!.AsArray().Select(value => (string?)value));
+            Assert.NotNull(run.Result(3)["data"]);
+            Assert.NotNull(run.Result(4)["data"]);
+        }
+
+        var read = ServeModel(model.Path, Initialize(), Request(2, "object.get", new JsonObject { ["path"] = "." }));
+        var detail = read.Result(2)["data"]!;
+        Assert.Equal(1601, (int)detail["properties"]!["compatibilityLevel"]!);
+        Assert.Null(detail["propertyChoices"]);
+    }
+
+    [Fact]
     public void Snapshot_ListsEveryObjectWithItsId()
     {
         using var model = SampleModel.CopyToTemp();
 
-        var run = ServeModel(model.Path, Initialize(), Request(2, "session.snapshot"), Request(3, "model.tree"));
+        var run = ServeModel(model.Path, Initialize(), Request(2, "session.snapshot"), Request(3, "model.tree"),
+            Request(4, "object.get", new JsonObject { ["path"] = ".", ["editable"] = true }));
 
         var objects = run.Result(2)["data"]!["objects"]!.AsArray();
         Assert.Contains(objects, item => (string?)item!["path"] == "Sales/Amount" && (string?)item["type"] == "Column");
         Assert.All(objects, item => Assert.StartsWith("o", (string?)item!["id"]));
         Assert.Equal(objects.Count, objects.Select(item => (string?)item!["id"]).Distinct().Count());
+
+        var root = run.Result(2)["data"]!["root"]!;
+        Assert.Equal(".", (string?)root["path"]);
+        Assert.Equal("Model", (string?)root["type"]);
+        var detail = run.Result(4)["data"]!;
+        Assert.StartsWith("o", (string?)root["id"]);
+        Assert.Equal((string?)root["id"], (string?)detail["id"]);
+        Assert.True((int)detail["properties"]!["compatibilityLevel"]! >= 1200);
+        Assert.Contains("compatibilityLevel", detail["writableProperties"]!.AsArray().Select(key => (string?)key));
+        Assert.DoesNotContain("compatibilityMode", detail["writableProperties"]!.AsArray().Select(key => (string?)key));
 
         var top = run.Result(3)["data"]!;
         Assert.Null(top["parent"]);

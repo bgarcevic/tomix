@@ -20,6 +20,9 @@ public sealed record UiHostOptions
     /// <summary>The port on <c>127.0.0.1</c>; <c>0</c> picks a free one.</summary>
     public int Port { get; init; }
 
+    /// <summary>Optional trusted directory containing the built editor and its assets.</summary>
+    public string? WebRoot { get; init; }
+
     /// <summary>The secret every request must carry (<see cref="UiHost.NewToken"/>).</summary>
     public required string Token { get; init; }
 
@@ -118,16 +121,36 @@ public sealed class UiHost : IAsyncDisposable
             return;
         }
 
-        if (!HasToken(request, options.Token))
+        var path = request.Path.Value ?? "";
+        var editor = path.StartsWith("/desktop/", StringComparison.Ordinal);
+        // Relative worker, font and module requests inherit this token-bearing directory. A
+        // localhost cookie would be shared by other services on the same host, across ports.
+        var slash = editor ? path.IndexOf('/', "/desktop/".Length) : -1;
+        var authorized = editor
+            ? slash >= 0 && TokensMatch(path["/desktop/".Length..slash], options.Token)
+            : HasToken(request, options.Token);
+        if (!authorized)
         {
             await RefuseAsync(response, StatusCodes.Status401Unauthorized, "TOMIX_UI_UNAUTHORIZED", "The session token is missing or wrong.");
+            return;
+        }
+
+        if (editor && HttpMethods.IsGet(request.Method))
+        {
+            await ServeEditorAsync(context, options.WebRoot, path[(slash + 1)..], port);
             return;
         }
 
         switch (request.Path.Value)
         {
             case "/" when HttpMethods.IsGet(request.Method):
-                await WritePageAsync(response, port, context.RequestAborted);
+                if (options.WebRoot is { } root && File.Exists(Path.Combine(root, "index.html")))
+                {
+                    response.Headers["Referrer-Policy"] = "no-referrer";
+                    response.Redirect($"/desktop/{options.Token}/?token={options.Token}");
+                }
+                else
+                    await WritePageAsync(response, port, context.RequestAborted);
                 return;
             case "/status" when HttpMethods.IsGet(request.Method):
                 response.ContentType = "application/json; charset=utf-8";
@@ -146,8 +169,56 @@ public sealed class UiHost : IAsyncDisposable
         }
     }
 
+    private static async Task ServeEditorAsync(HttpContext context, string? root, string resource, int port)
+    {
+        var response = context.Response;
+        response.Headers["Referrer-Policy"] = "no-referrer";
+        response.Headers.XContentTypeOptions = "nosniff";
+        string? file = null;
+        string? type = null;
+        if (root is not null && resource.Length == 0)
+        {
+            file = Path.Combine(root, "index.html");
+            type = "text/html; charset=utf-8";
+        }
+        else if (root is not null && resource.StartsWith("assets/", StringComparison.Ordinal))
+        {
+            var name = resource["assets/".Length..];
+            if (name.Length > 0 && name[0] != '.'
+                && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-'))
+            {
+                file = Path.Combine(root, "assets", name);
+                type = Path.GetExtension(name) switch
+                {
+                    ".js" => "text/javascript; charset=utf-8",
+                    ".css" => "text/css; charset=utf-8",
+                    ".woff2" => "font/woff2",
+                    ".ttf" => "font/ttf",
+                    ".svg" => "image/svg+xml",
+                    ".png" => "image/png",
+                    _ => null
+                };
+            }
+        }
+
+        if (file is null || type is null || !File.Exists(file))
+        {
+            await RefuseAsync(response, StatusCodes.Status404NotFound, "TOMIX_UI_NOT_FOUND", "The requested editor resource is unavailable.");
+            return;
+        }
+
+        // Monaco creates layout and syntax-highlighting styles at runtime. Scripts and workers
+        // must still come from the bundled files on this origin.
+        response.Headers.ContentSecurityPolicy =
+            $"default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline'; "
+            + $"font-src 'self' data:; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; "
+            + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        response.ContentType = type;
+        await response.SendFileAsync(file, context.RequestAborted);
+    }
+
     /// <summary>
-    /// The page: a small companion view until the web app (#361) replaces it. Its script and style
+    /// The embedded companion used when the full editor is unavailable. Its script and style
     /// run under a per-response nonce, and no referrer leaves it, since its URL carries the token.
     /// </summary>
     private static async Task WritePageAsync(HttpResponse response, int port, CancellationToken cancellationToken)
@@ -187,8 +258,11 @@ public sealed class UiHost : IAsyncDisposable
         var given = request.Headers.Authorization.ToString() is { Length: > 7 } header && header.StartsWith("Bearer ", StringComparison.Ordinal)
             ? header[7..]
             : request.Query["token"].ToString();
-        return CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(token));
+        return TokensMatch(given, token);
     }
+
+    private static bool TokensMatch(string given, string token)
+        => CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(token));
 
     private static Task RefuseAsync(HttpResponse response, int status, string code, string message)
     {

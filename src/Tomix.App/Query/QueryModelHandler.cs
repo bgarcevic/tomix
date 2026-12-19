@@ -36,6 +36,48 @@ public sealed class QueryModelHandler
         TextWriter? traceWriter,
         CancellationToken cancellationToken)
     {
+        if (Validate(request) is { } invalid)
+            return invalid;
+
+        var target = ResolveTarget(request);
+        if (target is null || !target.IsRemote)
+            return TomixResult<QueryModelResult>.Fail(
+                "TOMIX_QUERY_NO_REMOTE_TARGET",
+                "No live model to query. Queries execute on a deployed model or a local instance, not on TMDL/BIM files.",
+                exitCode: 2,
+                hint: "Use -s <workspace> -d <model>, connect to a local instance with -s localhost:<port>, or deploy the local model first ('tx deploy').");
+
+        var provider = _providers.ResolveSingleProvider(target);
+        if (provider is null)
+            return TomixResult<QueryModelResult>.Fail(
+                "TOMIX_NO_PROVIDER",
+                $"No provider can open remote endpoint: {target.Value}",
+                exitCode: 2);
+
+        return await ExecuteAsync(target, request, traceWriter,
+            () => QueryConnection.OpenAsync(provider, target, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Queries the server held by this session, using its resolved database and credentials.
+    /// XMLA evaluates the saved definition. A dirty session's draft metadata cannot validate that version.</summary>
+    public static Task<TomixResult<QueryModelResult>> HandleSessionAsync(
+        IModelSessionSource source, ModelReference target, string query, int maxRows, CancellationToken cancellationToken)
+    {
+        var request = new QueryModelRequest(null, null, null, null, query, null, maxRows, NoValidate: false);
+        if (Validate(request) is { } invalid)
+            return Task.FromResult(invalid);
+        if (!target.IsRemote)
+            return Task.FromResult(TomixResult<QueryModelResult>.Fail("TOMIX_QUERY_NO_REMOTE_TARGET",
+                "This file-backed session has no query target.", exitCode: 2,
+                hint: "Enable workspace mode for the local model, or open a server and database."));
+
+        return ModelSessionRunner.RunAsync(source, target, session =>
+            ExecuteAsync(target, request, null, () => Task.FromResult(QueryConnection.Borrow(session)), cancellationToken),
+            cancellationToken);
+    }
+
+    private static TomixResult<QueryModelResult>? Validate(QueryModelRequest request)
+    {
         if (string.IsNullOrWhiteSpace(request.Query))
             return TomixResult<QueryModelResult>.Fail(
                 "TOMIX_QUERY_REQUIRED",
@@ -56,24 +98,16 @@ public sealed class QueryModelHandler
                     hint: "DAX queries must start with EVALUATE or DEFINE; DMV queries with SELECT. Use --no-validate to send the text as-is.");
         }
 
-        var target = ResolveTarget(request);
-        if (target is null || !target.IsRemote)
-            return TomixResult<QueryModelResult>.Fail(
-                "TOMIX_QUERY_NO_REMOTE_TARGET",
-                "No live model to query. Queries execute on a deployed model or a local instance, not on TMDL/BIM files.",
-                exitCode: 2,
-                hint: "Use -s <workspace> -d <model>, connect to a local instance with -s localhost:<port>, or deploy the local model first ('tx deploy').");
+        return null;
+    }
 
-        var provider = _providers.ResolveSingleProvider(target);
-        if (provider is null)
-            return TomixResult<QueryModelResult>.Fail(
-                "TOMIX_NO_PROVIDER",
-                $"No provider can open remote endpoint: {target.Value}",
-                exitCode: 2);
-
+    private static async Task<TomixResult<QueryModelResult>> ExecuteAsync(
+        ModelReference target, QueryModelRequest request, TextWriter? traceWriter,
+        Func<Task<QueryConnection?>> open, CancellationToken cancellationToken)
+    {
         try
         {
-            await using var connection = await QueryConnection.OpenAsync(provider, target, cancellationToken).ConfigureAwait(false);
+            await using var connection = await open().ConfigureAwait(false);
             if (connection is null)
                 return TomixResult<QueryModelResult>.Fail(
                     "TOMIX_QUERY_UNSUPPORTED",
@@ -81,11 +115,11 @@ public sealed class QueryModelHandler
                     exitCode: 2,
                     hint: "Queries are only supported on live models connected via XMLA (-s <workspace> -d <model>).");
 
-            // With read access only there is no metadata, so the query is sent unchecked.
+            // Query-only connections and live drafts have no matching saved metadata for preflight.
             var warnings = new List<TomixDiagnostic>();
             if (!request.NoValidate && connection.Session is { } session)
             {
-                var preflight = await PreflightAsync(session, request.Query, cancellationToken).ConfigureAwait(false);
+                var preflight = await PreflightAsync(session, request.Query!, cancellationToken).ConfigureAwait(false);
                 if (preflight.Misses.Count > 0)
                     return Blocked(preflight.Misses);
                 warnings.AddRange(preflight.Warnings);
@@ -93,7 +127,7 @@ public sealed class QueryModelHandler
 
             var result = await connection.Queries.ExecuteQueryAsync(
                 new ModelQueryRequest(
-                    request.Query,
+                    request.Query!,
                     request.Parameters,
                     request.Limit,
                     Trace: request.Trace,

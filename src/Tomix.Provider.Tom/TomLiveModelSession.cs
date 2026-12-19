@@ -60,6 +60,8 @@ public sealed class TomLiveModelSession : ILiveModelSession
     private int _preparing;
     private SessionState _state = SessionState.Clean;
     private LiveModelSnapshot? _snapshot;
+    private readonly int[]? _serverCompatibilityLevels;
+    private readonly bool _onPremisesOrFile = true;
     // The source as the session last opened, reloaded or saved it, and whether it now differs.
     // Guarded by _sourceLock, so a check never reads files a save is writing.
     private readonly SemaphoreSlim _sourceLock = new(1, 1);
@@ -72,6 +74,22 @@ public sealed class TomLiveModelSession : ILiveModelSession
     internal TomLiveModelSession(TomModelSource source)
     {
         _source = source;
+        if (source is TomServerModelSource remote)
+        {
+            // These are properties of the connection, shared by every published version.
+            try
+            {
+                _serverCompatibilityLevels = remote.Server.GetSupportedCompatibilityLevels() ?? [];
+                _onPremisesOrFile = remote.Server.ServerLocation == Microsoft.AnalysisServices.ServerLocation.OnPremise;
+            }
+            catch (Exception ex) when (ex is Microsoft.AnalysisServices.AmoException or InvalidOperationException or FormatException or OverflowException or NotSupportedException)
+            {
+                // Older endpoints can omit capability metadata. Keep the current level
+                // selectable without inferring any upgrades or server-only modes.
+                _serverCompatibilityLevels = [];
+                _onPremisesOrFile = false;
+            }
+        }
         _savedContent = _content;
         _baseline = source.Fingerprint();
         Journal = new TomChangeJournal(source.Load(), source.Restore);
@@ -520,7 +538,10 @@ public sealed class TomLiveModelSession : ILiveModelSession
     private LiveModelSnapshot CacheSnapshot()
     {
         if (_snapshot is null || _snapshot.Version != _version)
-            Volatile.Write(ref _snapshot, new LiveModelSnapshot(_version, Snapshot()));
+            Volatile.Write(ref _snapshot, new LiveModelSnapshot(_version, Snapshot())
+            {
+                RootPropertyChoices = TomModelPropertyChoices.For(Journal.Database, _serverCompatibilityLevels, _onPremisesOrFile)
+            });
         return _snapshot!;
     }
 

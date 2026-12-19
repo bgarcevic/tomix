@@ -2,7 +2,9 @@ using System.CommandLine;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Tomix.App.Models;
+using Tomix.App.Query;
 using Tomix.Cli.Interactive;
+using Tomix.Cli.Output;
 using Tomix.Core.Models;
 
 namespace Tomix.Cli.Serve;
@@ -18,7 +20,6 @@ internal sealed class SessionHost
     private readonly Lock _sync = new();
     private readonly List<ServeSession> _clients = [];
     private readonly Dictionary<string, int> _names = new(StringComparer.Ordinal);
-    private readonly TimeProvider _time;
     private ILiveModelSession? _session;
     private JsonObject? _transaction;
     private JsonObject? _lastChange;
@@ -36,8 +37,8 @@ internal sealed class SessionHost
         BuildRoot = buildRoot;
         Opener = opener;
         Log = log;
-        _time = time ?? TimeProvider.System;
-        Diagnostics = new DerivedState(this, _time, diagnosticsDelay ?? DerivedState.DefaultDelay);
+        Time = time ?? TimeProvider.System;
+        Diagnostics = new DerivedState(this, Time, diagnosticsDelay ?? DerivedState.DefaultDelay);
         Use(session);
         RefreshStatus();
     }
@@ -47,6 +48,11 @@ internal sealed class SessionHost
     public SessionOpener Opener { get; }
 
     public TextWriter Log { get; }
+
+    internal TimeProvider Time { get; }
+
+    // Keep a reviewed mirror's deployment and connection settings together across attached clients.
+    internal SemaphoreSlim WorkspaceGate { get; } = new(1, 1);
 
     /// <summary>The open session, or <c>null</c> before <c>session.open</c> and after <c>session.close</c>.</summary>
     public ILiveModelSession? Session => _session;
@@ -157,6 +163,24 @@ internal sealed class SessionHost
             client.Notify("diagnostics.updated", new JsonObject { ["version"] = version });
     }
 
+    /// <summary>Sends a bounded preview to the other clients watching queries in this session.</summary>
+    internal void AnnounceQuery(ServeSession sender, string query, QueryModelResult result)
+    {
+        ServeSession[] clients;
+        lock (_sync)
+            clients = [.. _clients.Where(client => client != sender && client.WantsQueryResults)];
+        if (clients.Length == 0)
+            return;
+
+        const int previewLimit = 1000;
+        var preview = result.RowCount <= previewLimit
+            ? result
+            : result with { Rows = [.. result.Rows.Take(previewLimit)], RowCount = previewLimit, Truncated = true };
+        var parameters = JsonNode.Parse(JsonOutput.Serialize(new { client = sender.Id, query, result = preview }))!;
+        foreach (var client in clients)
+            client.Notify("query.completed", parameters.DeepClone());
+    }
+
     /// <summary>Makes <paramref name="session"/> the open one, closing the one before it.</summary>
     internal async Task ReplaceAsync(ILiveModelSession? session)
     {
@@ -212,7 +236,7 @@ internal sealed class SessionHost
                     {
                         ["version"] = parameters?["version"]?.DeepClone(),
                         ["client"] = parameters?["origin"]?["client"]?.DeepClone(),
-                        ["at"] = _time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture)
+                        ["at"] = Time.GetUtcNow().ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture)
                     };
                     break;
                 case "transaction.opened":

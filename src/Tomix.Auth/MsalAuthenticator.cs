@@ -30,7 +30,8 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
     private readonly Action<string> _noticeWriter;
 
     private IPublicClientApplication? _publicApp;
-    private IConfidentialClientApplication? _confidentialApp;
+    private sealed record ConfidentialSession(AuthState State, IConfidentialClientApplication App);
+    private ConfidentialSession? _confidentialSession;
     private MsalCacheHelper? _userCacheHelper;
     private MsalCacheHelper? _appCacheHelper;
 
@@ -70,9 +71,10 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
                 options.Method,
                 identity.Username,
                 identity.TenantId,
-                options.ClientId,
+                options.Method is AuthMethod.Interactive or AuthMethod.DeviceCode ? _settings.ClientId : options.ClientId,
                 options.TargetEndpoint,
-                identity.ExpiresOn));
+                identity.ExpiresOn,
+                result.Account?.HomeAccountId?.Identifier));
 
             if (options.Method is AuthMethod.ServicePrincipalSecret or AuthMethod.ServicePrincipalCertificate)
             {
@@ -91,29 +93,23 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
 
         if (state.Method is AuthMethod.Interactive or AuthMethod.DeviceCode)
         {
-            var app = await EnsurePublicAppAsync(state.TenantId).ConfigureAwait(false);
-            var account = (await app.GetAccountsAsync().ConfigureAwait(false)).FirstOrDefault();
+            var app = await EnsurePublicAppAsync(state.TenantId, state.ClientId).ConfigureAwait(false);
+            var account = SelectedAccount(await app.GetAccountsAsync().ConfigureAwait(false), state);
             if (account is null)
-            {
-                // The MSAL cache was cleared independently of our sidecar; treat as signed out.
-                _stateStore.Delete();
                 return null;
-            }
 
-            var expiresOn = state.ExpiresOn;
             try
             {
                 var refreshed = await app.AcquireTokenSilent(AuthScopes.ForEndpoint(state.Endpoint), account)
                     .ExecuteAsync(cancellationToken).ConfigureAwait(false);
-                expiresOn = refreshed.ExpiresOn;
+                return new AuthIdentity(account.Username, state.TenantId, state.Method, refreshed.ExpiresOn, StorageLabel,
+                    TokenAccount: refreshed.Account?.Username, TokenTenantId: refreshed.TenantId);
             }
             catch (MsalUiRequiredException)
             {
-                // Token needs an interactive refresh; report the cached account with the stored expiry.
+                return new AuthIdentity(account.Username, state.TenantId, state.Method, state.ExpiresOn, StorageLabel)
+                { RequiresInteraction = true };
             }
-
-            return new AuthIdentity(account.Username, state.TenantId, state.Method, expiresOn, StorageLabel,
-                TokenAccount: account.Username, TokenTenantId: state.TenantId);
         }
 
         // Service principal / managed identity: no user account in the cache to refresh from.
@@ -210,8 +206,8 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
             case AuthMethod.Interactive:
             case AuthMethod.DeviceCode:
                 {
-                    var app = await EnsurePublicAppAsync(state.TenantId).ConfigureAwait(false);
-                    var account = (await app.GetAccountsAsync().ConfigureAwait(false)).FirstOrDefault()
+                    var app = await EnsurePublicAppAsync(state.TenantId, state.ClientId).ConfigureAwait(false);
+                    var account = SelectedAccount(await app.GetAccountsAsync().ConfigureAwait(false), state)
                         ?? throw new AuthenticationRequiredException("Not authenticated. Run 'tx auth login'.");
                     try
                     {
@@ -228,19 +224,22 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
             case AuthMethod.ServicePrincipalSecret:
             case AuthMethod.ServicePrincipalCertificate:
                 {
-                    if (_confidentialApp is not null)
+                    IConfidentialClientApplication app;
+                    if (_confidentialSession is { } cached && cached.State == state)
+                        app = cached.App;
+                    else
                     {
-                        var cached = await _confidentialApp.AcquireTokenForClient(scopes)
-                            .ExecuteAsync(cancellationToken).ConfigureAwait(false);
-                        return new AccessToken(cached.AccessToken, cached.ExpiresOn);
+                        var options = _credentialStore.Load(method, endpoint);
+                        if (options is null || !string.Equals(state.ClientId, options.ClientId, StringComparison.OrdinalIgnoreCase))
+                            throw new AuthenticationRequiredException(
+                                "Service-principal token expired and no saved credentials are available for silent renewal. Run 'tx auth login' again (pipe the secret via '--password -' or use --password-file).");
+                        app = await BuildConfidentialAppAsync(options, method == AuthMethod.ServicePrincipalCertificate).ConfigureAwait(false);
                     }
-
-                    var options = _credentialStore.Load(method, endpoint)
-                        ?? throw new AuthenticationRequiredException(
-                            "Service-principal token expired and no saved credentials are available for silent renewal. Run 'tx auth login' again (pipe the secret via '--password -' or use --password-file).");
-                    var app = await EnsureConfidentialAppAsync(options, method == AuthMethod.ServicePrincipalCertificate).ConfigureAwait(false);
                     var result = await app.AcquireTokenForClient(scopes)
                         .ExecuteAsync(cancellationToken).ConfigureAwait(false);
+                    if (state.TenantId is { } tenant && !string.Equals(tenant, result.TenantId, StringComparison.OrdinalIgnoreCase))
+                        throw new AuthenticationRequiredException("The saved service-principal credentials belong to another tenant. Run 'tx auth login' again.");
+                    _confidentialSession = new(state, app);
                     return new AccessToken(result.AccessToken, result.ExpiresOn);
                 }
 
@@ -263,11 +262,26 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
         var app = await EnsurePublicAppAsync(options.Tenant).ConfigureAwait(false);
         var builder = app.AcquireTokenInteractive(scopes).WithUseEmbeddedWebView(false);
 
-        var existing = (await app.GetAccountsAsync().ConfigureAwait(false)).FirstOrDefault();
-        if (existing is not null)
-            builder = builder.WithAccount(existing);
+        if (options.SelectAccount)
+            builder = builder.WithPrompt(Prompt.SelectAccount);
+        else if (_stateStore.Load() is { Method: AuthMethod.Interactive or AuthMethod.DeviceCode } state
+            && SelectedAccount(await app.GetAccountsAsync().ConfigureAwait(false), state) is { } selected)
+            builder = builder.WithAccount(selected);
 
         return await builder.ExecuteAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static IAccount? SelectedAccount(IEnumerable<IAccount> accounts, AuthState state)
+    {
+        if (!string.IsNullOrEmpty(state.HomeAccountId))
+            return accounts.FirstOrDefault(account =>
+                string.Equals(account.HomeAccountId?.Identifier, state.HomeAccountId, StringComparison.OrdinalIgnoreCase));
+
+        // Earlier versions stored only the username and resource tenant (which can differ
+        // from the home tenant for a guest). An ambiguous username needs a fresh selection.
+        var matches = accounts.Where(account =>
+            string.Equals(account.Username, state.Username, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     private async Task<AuthenticationResult> DeviceCodeAsync(
@@ -290,7 +304,7 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
         bool useCertificate,
         CancellationToken cancellationToken)
     {
-        var app = await EnsureConfidentialAppAsync(options, useCertificate).ConfigureAwait(false);
+        var app = await BuildConfidentialAppAsync(options, useCertificate).ConfigureAwait(false);
         return await app.AcquireTokenForClient(scopes).ExecuteAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -304,12 +318,9 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
             .ExecuteAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<IConfidentialClientApplication> EnsureConfidentialAppAsync(
+    private async Task<IConfidentialClientApplication> BuildConfidentialAppAsync(
         AuthLoginOptions options, bool useCertificate)
     {
-        if (_confidentialApp is not null)
-            return _confidentialApp;
-
         if (string.IsNullOrWhiteSpace(options.ClientId))
             throw new AuthenticationRequiredException("Service-principal sign-in requires a client id (--username/-u).");
 
@@ -343,7 +354,6 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
         var helper = await GetAppCacheHelperAsync().ConfigureAwait(false);
         helper.RegisterCache(app.AppTokenCache);
 
-        _confidentialApp = app;
         return app;
     }
 
@@ -357,14 +367,17 @@ public sealed class MsalAuthenticator : IAuthenticator, IAccessTokenProvider
         return X509CertificateLoader.LoadPkcs12FromFile(path, password);
     }
 
-    private async Task<IPublicClientApplication> EnsurePublicAppAsync(string? tenant)
+    private async Task<IPublicClientApplication> EnsurePublicAppAsync(string? tenant, string? clientId = null)
     {
-        if (_publicApp is not null)
-            return _publicApp;
+        var authority = ResolveAuthority(tenant);
+        clientId ??= _settings.ClientId;
+        if (_publicApp is { } current && current.AppConfig.ClientId == clientId
+            && string.Equals(current.Authority.TrimEnd('/'), authority.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+            return current;
 
         var app = PublicClientApplicationBuilder
-            .Create(_settings.ClientId)
-            .WithAuthority(ResolveAuthority(tenant))
+            .Create(clientId)
+            .WithAuthority(authority)
             .WithRedirectUri("http://localhost")
             .WithHttpClientFactory(DualStackMsalHttpClientFactory.Instance)
             .Build();

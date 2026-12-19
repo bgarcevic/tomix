@@ -1,0 +1,31 @@
+.dependency-graph { min-width: min(600px, 65vw); }
+.graph-labels, .graph-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr) 32px minmax(0, 1fr);
+}
+.graph-labels { color: var(--muted); font-size: 12px; font-weight: 600; padding: 12px 0; }
+.graph-labels span:nth-child(2) { grid-column: 3; }
+.graph-labels span:nth-child(3) { grid-column: 5; }
+.graph-content {
+  align-items: center;
+  background: radial-gradient(circle, var(--line) 1px, transparent 1px) 0 0 / 14px 14px;
+  padding: 18px 0;
+  border-block: 1px solid var(--line);
+  max-height: 55vh;
+  overflow: auto;
+}
+.graph-column { display: grid; align-self: stretch; grid-auto-rows: 1fr; }
+.graph-node, .graph-selected {
+  border-radius: 6px; border: 1px solid var(--control-line); background: var(--card);
+  margin: 4px 0; padding: 8px 10px; text-align: left; min-width: 0;
+  overflow-wrap: anywhere;
+}
+button.graph-node { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; height: auto; }
+.graph-node small, .graph-empty, .graph-legend { color: var(--muted); font-size: 12px; }
+.graph-empty { align-self: center; text-align: center; }
+.graph-selected { display: flex; align-items: center; gap: 8px; background: var(--selection); color: var(--selection-ink); border-color: var(--teal); }
+.graph-links { display: block; width: 100%; height: 100%; min-height: 2px; overflow: visible; }
+.graph-links path { fill: none; stroke: var(--graph-edge); stroke-width: 1.5px; }
+.graph-legend { display: flex; align-items: center; gap: 6px; margin: 12px 0; }
+.graph-trigger { margin-left: auto; }
+dialog:has(.dependency-graph) { width: min(760px, 90vw); max-width: 90vw; }

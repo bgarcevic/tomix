@@ -16,9 +16,6 @@ namespace Tomix.Cli.Tests;
 [Collection(ConsoleStateCollection.Name)]
 public sealed partial class ServeSurfaceTests
 {
-    /// <summary>In the spec's method table but not served yet; <c>capabilities</c> leaves them out.</summary>
-    private static readonly string[] NotYetServed = ["query.run", "$/progress"];
-
     /// <summary>Handled by the protocol layer itself rather than advertised.</summary>
     private static readonly string[] Lifecycle = ["initialize", "shutdown", "exit", "$/cancelRequest"];
 
@@ -38,7 +35,7 @@ public sealed partial class ServeSurfaceTests
     }
 
     [Fact]
-    public void Capabilities_AreTheSpecsMethods_LessTheOnesNotServedYet()
+    public void Capabilities_MatchTheSpecsMethods()
     {
         var spec = SpecMethods();
         var capabilities = Capabilities();
@@ -46,9 +43,8 @@ public sealed partial class ServeSurfaceTests
 
         Assert.Empty(served.Except(spec));
         Assert.Equal(
-            spec.Except(Lifecycle).Except(NotYetServed).Order(StringComparer.Ordinal),
+            spec.Except(Lifecycle).Order(StringComparer.Ordinal),
             served.Order(StringComparer.Ordinal));
-        Assert.Empty(NotYetServed.Except(spec));
     }
 
     [Fact]

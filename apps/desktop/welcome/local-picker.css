@@ -1,0 +1,25 @@
+@import './palette.css';
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; }
+form { height: 100vh; display: flex; flex-direction: column; gap: 8px; padding: 18px; }
+label { font-weight: 600; }
+.location, .actions { display: flex; gap: 8px; }
+button, input, select {
+  color: inherit; background: var(--card); border: 1px solid var(--control-line);
+  border-radius: 5px; font: inherit; padding: 6px 9px;
+}
+button { cursor: pointer; }
+button:hover:enabled { background: var(--hover); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+input { flex: 1; min-width: 0; }
+select { flex: 1; min-height: 60px; padding: 4px; }
+option { padding: 4px 8px; }
+option:checked { background: var(--selection); color: var(--selection-ink); }
+p { color: var(--muted); margin: 0; overflow-wrap: anywhere; }
+p:empty { display: none; }
+p.error { color: var(--danger-ink); }
+.actions { justify-content: flex-end; }
+button.primary { background: var(--gold); border-color: var(--gold-border); color: var(--on-gold); font-weight: 600; }
+button.primary:hover:enabled { background: var(--gold-hover); }

@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.Json.Serialization;
 using Spectre.Console;
 using Tomix.App.Auth;
 using Tomix.App.Config;
@@ -48,6 +49,7 @@ internal sealed class AuthCommand : ICommandModule
         AddStdinSentinelValidator(certificatePasswordOption, "--certificate-password", "--certificate-password-file");
         var certificatePasswordFileOption = new Option<string?>("--certificate-password-file") { Description = "Path to a file containing the certificate password (trailing newline ignored)" };
         var deviceCodeOption = new Option<bool>("--device-code") { Description = "Use the device-code flow instead of a local browser" };
+        var selectAccountOption = new Option<bool>("--select-account") { Description = "Show the Microsoft account picker in the browser" };
         var clientIdOption = new Option<string?>("--client-id") { Description = "Override the Azure AD client id used for interactive/device-code sign-in" };
         var saveOption = new Option<bool?>("--save") { Description = "Keep the service principal credentials for future sign-ins (default: true). Pass --save false to use them only for this login." };
         var command = new Command("login", "Sign in to a Power BI, Fabric, or Analysis Services account")
@@ -61,9 +63,17 @@ internal sealed class AuthCommand : ICommandModule
             certificatePasswordOption,
             certificatePasswordFileOption,
             deviceCodeOption,
+            selectAccountOption,
             clientIdOption,
             saveOption
         };
+
+        command.Validators.Add(result =>
+        {
+            if (result.GetValue(selectAccountOption) && ResolveMethod(result.GetValue(identityOption),
+                result.GetValue(certificateOption), result.GetValue(usernameOption), result.GetValue(deviceCodeOption)) != AuthMethod.Interactive)
+                result.AddError("--select-account requires interactive browser sign-in.");
+        });
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -130,7 +140,8 @@ internal sealed class AuthCommand : ICommandModule
                 ClientSecret: password,
                 CertificatePath: certificate,
                 CertificatePassword: certificatePassword,
-                Save: parseResult.GetValue(saveOption) ?? true);
+                Save: parseResult.GetValue(saveOption) ?? true,
+                SelectAccount: parseResult.GetValue(selectAccountOption));
 
             var authenticator = CreateAuthenticator(parseResult.GetValue(clientIdOption), tenant);
             var handler = new AuthHandler(authenticator);
@@ -252,7 +263,7 @@ internal sealed class AuthCommand : ICommandModule
             return;
         }
 
-        AnsiConsole.MarkupLine(Styling.Success("Logged in"));
+        AnsiConsole.MarkupLine(result.Identity.RequiresInteraction ? Styling.Warning("Sign-in required") : Styling.Success("Logged in"));
         RenderIdentity(result.Identity, includeMethodAndStorage: true);
     }
 
@@ -284,7 +295,7 @@ internal sealed class AuthCommand : ICommandModule
         _ => method.ToString()
     };
 
-    private sealed record FlatAuthStatus(
+    internal sealed record FlatAuthStatus(
         bool Authenticated,
         bool Expired,
         string Method,
@@ -296,7 +307,9 @@ internal sealed class AuthCommand : ICommandModule
         string? TokenAccount,
         string? TokenTenantId,
         bool TenantMismatch,
-        bool UsernameMismatch)
+        bool UsernameMismatch,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        bool RequiresInteraction)
     {
         public static FlatAuthStatus FromResult(AuthStatusResult result)
         {
@@ -320,7 +333,7 @@ internal sealed class AuthCommand : ICommandModule
                 && !string.Equals(tokenAccount, identity.Username, StringComparison.OrdinalIgnoreCase);
 
             return new FlatAuthStatus(
-                Authenticated: result.LoggedIn && !expired,
+                Authenticated: result.LoggedIn && !expired && identity?.RequiresInteraction != true,
                 Expired: expired,
                 Method: identity?.Method.ToString() ?? "None",
                 Account: identity?.Username,
@@ -331,7 +344,8 @@ internal sealed class AuthCommand : ICommandModule
                 TokenAccount: tokenAccount,
                 TokenTenantId: tokenTenant,
                 TenantMismatch: tenantMismatch,
-                UsernameMismatch: usernameMismatch);
+                UsernameMismatch: usernameMismatch,
+                RequiresInteraction: identity?.RequiresInteraction == true);
         }
     }
 }

@@ -1,3 +1,4 @@
+using Tomix.App.State;
 using Tomix.Core.Models;
 
 namespace Tomix.App.Mutations;
@@ -30,7 +31,10 @@ internal static class WorkspaceSync
         ModelReference? syncTarget,
         bool force,
         ModelDeployOptions options,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ModelReference? primary = null,
+        MirrorParameterStore? mirrorParameters = null,
+        MirrorParameterSettings? proposedSettings = null)
     {
         if (syncTarget is null)
             return SyncOutcome.NotConfigured;
@@ -46,6 +50,15 @@ internal static class WorkspaceSync
 
         try
         {
+            using var deployment = primary?.IsLocalPath == true
+                ? mirrorParameters?.AcquireDeployment(primary, syncTarget, proposedSettings?.Revision)
+                : null;
+            if (deployment is not null)
+            {
+                var overrides = proposedSettings?.Values ?? mirrorParameters!.Read(primary!, syncTarget).Values;
+                if (overrides.Count > 0)
+                    options = options with { MirrorParameters = overrides };
+            }
             await deployer.DeployAsync(
                 // Overwrite the mirror — the session's model came from this same workspace plus the
                 // user's mutations, so preserving target objects would silently revert them — except
@@ -54,13 +67,28 @@ internal static class WorkspaceSync
                     Options: options),
                 cancellationToken);
 
+            if (proposedSettings is not null)
+            {
+                try
+                {
+                    mirrorParameters!.Write(primary!, syncTarget, proposedSettings.Values);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return new SyncOutcome(SyncStatus.Failed, targetLabel,
+                        $"The local save and mirror deployment succeeded, but saving the parameter overrides failed: {ex.Message} "
+                        + "Check write access to the Tomix configuration directory and repeat the save with the same parameter options.");
+                }
+            }
             return new SyncOutcome(SyncStatus.Succeeded, targetLabel);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new SyncOutcome(SyncStatus.Failed, targetLabel,
                 $"Workspace sync failed: {ex.Message} "
-                + "The local save succeeded — run 'tx save' after fixing this to push the mirror, or use --no-sync to skip it.");
+                + (proposedSettings is null
+                    ? "The local save succeeded — run 'tx save' after fixing this to push the mirror, or use --no-sync to skip it."
+                    : "The local save succeeded. Review the mirror settings and repeat the save with the desired parameter options."));
         }
     }
 }

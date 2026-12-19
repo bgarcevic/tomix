@@ -1,0 +1,9 @@
+.bulk-panel { grid-column: 2 / -1; }
+.bulk-panel .bulk-fields { max-width: 35rem; margin-block: 1.5rem; }
+.bulk-field { margin-block: 1rem; }
+.bulk-field label { display: flex; align-items: center; gap: .6rem; font-weight: 600; cursor: pointer; }
+.bulk-field label input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--teal); }
+.bulk-field > input { box-sizing: border-box; width: 100%; margin-top: .5rem; padding: .6rem; font: inherit; border: 1px solid var(--control-line); border-radius: 5px; background: var(--card); color: var(--ink); }
+.bulk-list { margin-top: 2rem; }
+.bulk-list summary { cursor: pointer; font-weight: 600; }
+.bulk-list ul { padding-inline-start: 1.3rem; line-height: 1.7; overflow-wrap: anywhere; }

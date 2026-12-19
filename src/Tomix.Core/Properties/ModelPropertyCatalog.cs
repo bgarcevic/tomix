@@ -297,9 +297,8 @@ public static class ModelPropertyCatalog
         new("contextExpression", "ContextExpression", o => Bag(o, PropertyBagKeys.ContextExpression), Writable: true, Diffable: true)
     ];
 
-    // The model root ("." path) is not a snapshot object: this list is the property
-    // contract behind set hints and 'get .' read-back. compatibilityLevel stays out of
-    // diff (it has no per-kind bag identity); the semantic scalars diff normally.
+    // The model root uses this property contract for set hints and 'get .' read-back.
+    // compatibilityLevel stays out of diff (it has no per-kind bag identity); the semantic scalars diff normally.
     private static readonly IReadOnlyList<PropertyDescriptor> Model =
     [
         Name(writable: false),
@@ -308,6 +307,10 @@ public static class ModelPropertyCatalog
         new("detail", "Detail", o => o.Detail ?? ""),
         Expression(writable: false),
         new("compatibilityLevel", "CompatibilityLevel", o => IntBag(o, PropertyBagKeys.CompatibilityLevel), Writable: true),
+        new("compatibilityMode", "CompatibilityMode", o => Bag(o, PropertyBagKeys.CompatibilityMode)),
+        new("databaseName", "DatabaseName", o => Bag(o, PropertyBagKeys.DatabaseName)),
+        new("databaseId", "DatabaseId", o => Bag(o, PropertyBagKeys.DatabaseId)),
+        new("defaultPowerBIDataSourceVersion", "DefaultPowerBIDataSourceVersion", o => Bag(o, PropertyBagKeys.DefaultPowerBIDataSourceVersion)),
         new("culture", "Culture", o => Bag(o, PropertyBagKeys.Culture), Writable: true, Diffable: true),
         new("collation", "Collation", o => Bag(o, PropertyBagKeys.Collation), Writable: true, Diffable: true),
         new("discourageImplicitMeasures", "DiscourageImplicitMeasures", o => BoolBag(o, PropertyBagKeys.DiscourageImplicitMeasures), Writable: true, Diffable: true),
@@ -404,6 +407,34 @@ public static class ModelPropertyCatalog
     /// </summary>
     public static IReadOnlyList<string> WritableTokens(ModelObjectKind kind)
         => For(kind).Where(d => d.Writable).Select(d => d.JsonKey).ToList();
+
+    /// <summary>Writable fields for this particular object. Some setters apply only to a
+    /// calculated column, calculation-group table or a particular partition or source type.</summary>
+    public static IEnumerable<string> WritableTokens(ModelObject obj)
+    {
+        var columnType = Bag(obj, PropertyBagKeys.ColumnType);
+        foreach (var descriptor in For(obj.Kind))
+        {
+            var key = descriptor.JsonKey;
+            var writable = (obj.Kind, key) switch
+            {
+                (ModelObjectKind.Calendar or ModelObjectKind.Perspective, "name" or "description") => true,
+                (ModelObjectKind.Culture, "name") => true,
+                (ModelObjectKind.Table, "precedence") => Bag(obj, PropertyBagKeys.Precedence).Length > 0,
+                (ModelObjectKind.CalculatedColumn, "expression") => columnType == "Calculated",
+                (ModelObjectKind.Column or ModelObjectKind.CalculatedColumn, "sourceColumn") => columnType is "Data" or "CalculatedTableColumn",
+                (ModelObjectKind.Partition, "retainDataTillForceCalculate") => Bag(obj, PropertyBagKeys.PartitionSourceType) == "Calculated",
+                (ModelObjectKind.Partition, "expression") => Bag(obj, PropertyBagKeys.PartitionSourceType) == "M",
+                (ModelObjectKind.DataSource, "impersonationMode" or "isolation" or "timeout") =>
+                    obj.Properties?.ContainsKey(PropertyBagKeys.ImpersonationMode) == true,
+                (ModelObjectKind.DataSource, "contextExpression") => obj.Properties?.ContainsKey(PropertyBagKeys.ContextExpression) == true,
+                (ModelObjectKind.RoleMember, "identityProvider" or "memberType") => Bag(obj, PropertyBagKeys.MemberType).Length > 0,
+                _ => descriptor.Writable
+            };
+            if (writable)
+                yield return key;
+        }
+    }
 
     /// <summary>Canonicalizes a data-type name; <c>Unknown</c> and empty mean "absent" and map to <c>""</c>.</summary>
     public static string NormalizeDataType(string? raw)

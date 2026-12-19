@@ -1,6 +1,7 @@
 using Tomix.App.Bpa;
 using Tomix.App.Models;
 using Tomix.App.Mutations;
+using Tomix.App.State;
 using Tomix.Core.Bpa;
 using Tomix.Core.Models;
 using Tomix.Core.Results;
@@ -13,10 +14,12 @@ public sealed class SaveModelHandler
     private readonly IModelSessionSource _sessions;
     private readonly HttpClient? _httpClient;
     private readonly Func<string, string?> _environment;
+    private readonly MirrorParameterStore? _mirrorParameters;
 
     public SaveModelHandler(
-        IEnumerable<IModelProvider> providers, HttpClient? httpClient = null, Func<string, string?>? environment = null)
-        : this(new OneShotSessionSource(providers), httpClient, environment)
+        IEnumerable<IModelProvider> providers, HttpClient? httpClient = null, Func<string, string?>? environment = null,
+        MirrorParameterStore? mirrorParameters = null)
+        : this(new OneShotSessionSource(providers), httpClient, environment, mirrorParameters)
     {
     }
 
@@ -26,9 +29,11 @@ public sealed class SaveModelHandler
     /// </summary>
     /// <param name="environment">Reads <c>TOMIX_PROJECT_CONFIG</c>; defaults to the process environment.</param>
     public SaveModelHandler(
-        IModelSessionSource sessions, HttpClient? httpClient = null, Func<string, string?>? environment = null)
+        IModelSessionSource sessions, HttpClient? httpClient = null, Func<string, string?>? environment = null,
+        MirrorParameterStore? mirrorParameters = null)
     {
         _sessions = sessions;
+        _mirrorParameters = mirrorParameters;
         _httpClient = httpClient;
         _environment = environment ?? Environment.GetEnvironmentVariable;
     }
@@ -36,8 +41,16 @@ public sealed class SaveModelHandler
     public Task<TomixResult<SaveModelResult>> HandleAsync(
         SaveModelRequest request,
         CancellationToken cancellationToken)
-        => ModelSessionRunner.RunAsync(
+    {
+        if (request.ParameterEdits is not null &&
+            (_mirrorParameters is null || !request.Model.IsLocalPath ||
+                request.SyncTarget is not { IsRemote: true } mirror || string.IsNullOrWhiteSpace(mirror.Database)))
+            return Task.FromResult(TomixResult<SaveModelResult>.Fail("TOMIX_MIRROR_PARAMETER_TARGET",
+                "Saving mirror parameter overrides requires a local primary and a sync to its configured remote mirror.",
+                exitCode: 2, hint: "Connect the local primary to a remote workspace and database, then save without --no-sync."));
+        return ModelSessionRunner.RunAsync(
             _sessions, request.Model, session => SaveAsync(session, request, cancellationToken), cancellationToken);
+    }
 
     private async Task<TomixResult<SaveModelResult>> SaveAsync(
         IModelSession session,
@@ -83,6 +96,29 @@ public sealed class SaveModelHandler
                 message: $"Provider cannot save model: {request.Model.Value}",
                 exitCode: 1);
 
+        MirrorParameterSettings? proposedSettings = null;
+        if (request.ParameterEdits is not null)
+        {
+            if (session is not IModelDeploySession)
+                return TomixResult<SaveModelResult>.Fail("TOMIX_MIRROR_PARAMETER_TARGET",
+                    "This model provider cannot sync parameter overrides to the remote mirror.", exitCode: 2);
+            var snapshot = await session.GetSnapshotAsync(cancellationToken);
+            try
+            {
+                var stored = _mirrorParameters!.Read(request.Model, request.SyncTarget!);
+                proposedSettings = stored with { Values = request.ParameterEdits.Apply(stored.Values, snapshot) };
+            }
+            catch (ArgumentException ex)
+            {
+                return TomixResult<SaveModelResult>.Fail("TOMIX_MIRROR_PARAMETER_INVALID", ex.Message, exitCode: 2);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return TomixResult<SaveModelResult>.Fail("TOMIX_WORKSPACE_SETTINGS_FAILED",
+                    $"Could not read the mirror settings before saving: {ex.Message}", exitCode: 1);
+            }
+        }
+
         try
         {
             // Keep the session's model over changes made to the files outside it (#351).
@@ -99,7 +135,7 @@ public sealed class SaveModelHandler
                 session, request.SyncTarget, request.Overwrite,
                 // 'save' never edits a refresh policy, so the mirror's policy partitions (and their
                 // processed data) are preserved — see WorkspaceSync.SyncOptionsFor.
-                WorkspaceSync.SyncOptionsFor("save"), cancellationToken);
+                WorkspaceSync.SyncOptionsFor("save"), cancellationToken, request.Model, _mirrorParameters, proposedSettings);
 
             // A failed workspace sync leaves the mirror behind the source; render the saved
             // result but exit non-zero so CI catches the drift.

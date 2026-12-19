@@ -11,8 +11,7 @@ A localhost WebSocket carries the same messages to several clients of one
 session; [`tx ui`](commands/modify.md#ui-share-a-session-with-the-browser-and-agents) opens it. The design behind it is
 [ADR 0001](design/adr-0001-live-model-session.md).
 
-`tx serve` does not serve `query.run` or `$/progress` yet. `initialize` lists what it does serve, so a client can check
-`capabilities` rather than this page.
+`initialize` lists the methods and notifications supported by the running host.
 
 ## Transport
 
@@ -57,6 +56,8 @@ listens on `ws://127.0.0.1:<port>/ws`.
   A request without the token is answered with HTTP 401 and
   `TOMIX_UI_UNAUTHORIZED`; one naming another host or origin with 403 and
   `TOMIX_UI_FORBIDDEN`.
+
+The optional desktop editor uses `/desktop/<token>/` for its page and bundled assets. A token-bearing asset path authenticates only that editor directory. The regular page redirects there when the editor bundle is installed.
 
 ### Status endpoint
 
@@ -110,6 +111,8 @@ user can read it):
   "startedAt": "2026-10-05T14:00:02Z"
 }
 ```
+
+A server entry with a named database also carries a `database` field. The endpoint and catalog together identify the session.
 
 The file is removed when the process ends. A file whose `pid` is no longer
 running is stale: ignore it (tx deletes such files when it finds them). No
@@ -186,8 +189,8 @@ IDs do not survive the session: store paths (or lineage tags), not IDs.
 
 ### Transactions
 
-Each request runs as one transaction: it applies completely or not at all, and
-it is one undo step. `transaction.begin` groups the client's following
+Each metadata edit runs as one transaction and creates one undo step.
+`transaction.begin` groups the client's following
 requests into one step until `transaction.commit` or `transaction.rollback`.
 While a client's transaction is open, other clients' edits wait for it, and
 their reads see the last committed version.
@@ -231,9 +234,13 @@ Clients should branch on `data.code`, not on `message`.
 
 - `$/cancelRequest` (notification, `{ "id": <request id> }`) cancels a
   request. One not yet started is dropped; an edit in progress rolls back;
-  a query stops. The cancelled request is answered with error `-32800`.
-- A request whose params include `"progressToken"` gets `$/progress`
-  notifications with that token while it runs (a refresh, a query, a BPA run).
+  a query stops. Hosts advertising `refreshCancellation` can also stop table or
+  model processing on the primary server or workspace mirror. The cancelled
+  request is answered with error `-32800`.
+- Include a string or integer `progressToken` in `workspace.configure`, `workspace.deploy`,
+  `deploy.preview`, `deploy.apply`, `data.refresh`, or `model.refresh` to receive `$/progress` notifications for that request.
+  The host sends them only to the requesting client. Other methods may accept
+  the token without reporting progress.
 
 ### Versioning
 
@@ -278,17 +285,32 @@ Clients should branch on `data.code`, not on `message`.
 | `bpa.run` | request | Run the Best Practice Analyzer. |
 | `bpa.fix` | request | Apply the analyzer's fixes. |
 | `dax.format` | request | Format an expression, or an object's. |
+| `expression.diagnose` | request | Check the syntax of a DAX or M draft. |
+| `dax.vocabulary` | request | List DAX keywords and built-in function names for completion. |
 | `dax.check` | request | Check the model's DAX and references. |
-| `query.run` | request | Run a DAX or DMV query (server-backed models). |
+| `query.run` | request | Run a DAX or DMV query against the connected server or workspace mirror. |
+| `data.refresh` | request | Process a table on the reviewed server model or workspace mirror. |
+| `model.refresh` | request | Process the entire saved model on the reviewed primary server or workspace mirror. |
+| `workspace.configure` | request | Configure the active connection's remote mirror for the open local model. |
+| `workspace.parameters` | request | Read Power Query parameters from the saved primary and the overrides for a particular mirror. |
+| `workspace.deploy` | request | Deploy the saved local model definition to its confirmed workspace mirror. |
+| `deploy.preview` | request | Preview a deployment from the saved local model to a chosen server and database. |
+| `deploy.apply` | request | Apply the reviewed deployment to that destination. |
+| `deploy.discard` | request | Release a deployment preview when its review closes. |
+| `deploy.parameters` | request | List saved Power Query parameters and override defaults for a one-off deployment. |
+| `workspace.list` | request | Browse XMLA-capable workspaces visible to the signed-in account. |
+| `workspace.models` | request | Browse semantic models on a workspace or XMLA server. |
 | `command.run` | request | Run a `tx` command in the session, as `tx` does for a model a `tx ui` holds. |
 | `$/cancelRequest` | notification | Cancel a request. |
 | `$/progress` | notification | Progress of a long request. |
 | `model.changed` | notification | A transaction was committed. |
 | `session.state` | notification | The session's state changed. |
 | `session.saved` | notification | The session was saved. |
+| `workspace.changed` | notification | The workspace mirror configuration changed through this host. |
 | `transaction.opened` | notification | A client opened a transaction. |
 | `transaction.closed` | notification | That transaction was committed or rolled back. |
 | `diagnostics.updated` | notification | Dependency, DAX and BPA results were recomputed. |
+| `query.completed` | notification | A query from another client returned a result preview. |
 
 Reserved for later versions: `session.merge` (#374).
 
@@ -304,6 +326,9 @@ session (`tomix-ui-1`, `tomix-ui-2`).
 diagnostics up to date after every change and to send this client
 `diagnostics.updated`: `true`, or `{ "bpa": true }` to include BPA findings.
 Leave it out, or send `false`, for neither.
+
+Set `capabilities.queryResults` to `true` to receive successful queries run by other clients
+in the same session while connected.
 
 ```json
 {
@@ -452,6 +477,12 @@ makes the current version the save point; with it, it writes a copy and the
 session keeps saving to its source. `serialization` and `fixBpa` work as in
 `tx save`.
 
+When syncing a local primary to its remote mirror, `parameter` accepts a map
+of parameter names to string values and `clearParameter` accepts an array of
+names. For example, `{"parameter":{"WarehouseName":"Sales QA"},"clearParameter":["Environment"]}`
+updates the warehouse and restores the primary's environment on the mirror.
+A committed sync remembers the selection for subsequent CLI and desktop use.
+
 When the model's files changed outside the session since it opened, reloaded
 or last saved (the session is `stale`), a save to the source fails with
 `TOMIX_SESSION_STALE` and writes nothing. Pass `"force": true` to keep the
@@ -483,7 +514,10 @@ theirs.
 
 #### `session.snapshot`
 
-Every object with its ID and path, at the current version. A client calls it
+Every object with its ID and path, at the current version. The `root` field
+identifies the model at path `.`. Pass its ID to `object.get` with
+`editable: true` to discover writable model properties such as
+`compatibilityLevel`, or to `object.set` to edit them. A client calls the snapshot
 after connecting, and again whenever it sees a gap in `model.changed`
 versions.
 
@@ -498,6 +532,7 @@ versions.
   "result": {
     "data": {
       "name": "sales",
+      "root": { "id": "o4", "type": "Model", "path": ".", "name": "sales" },
       "objects": [
         { "id": "o1", "type": "Table", "path": "Sales", "name": "Sales" },
         { "id": "o2", "type": "Column", "path": "Sales/Amount", "name": "Amount" },
@@ -774,6 +809,17 @@ roles, ...). `hasChildren` says whether to show an expander.
 ```
 
 #### `object.get`
+
+Pass `"editable": true` to include `writableProperties` beside each object's
+`properties`. The list contains the property keys supported by `object.set`
+for that object's kind and subtype. Relationship details also include
+`relationshipName`, the editable name stored in the model. The display label
+in `properties.name` shows the endpoint columns.
+
+On the model root, editable details can include `propertyChoices`. Each key
+names a property and its array contains string values a client can offer in
+a selector. For example, a client can pass a selected compatibility level to
+`object.set` using the `compatibilityLevel` property.
 
 The `tx get` payload, with the same parameters: one object (`path` or `id`), or
 a listing with `ls`, `where` and `type`. Results add each object's `id`.
@@ -1120,6 +1166,55 @@ session; with neither, every expression in the model. `lang` is `dax`
 }
 ```
 
+#### `expression.diagnose`
+
+Pass `expression` as a string and `lang` as `dax` (the default) or `m`.
+The offline parser checks the supplied text, including unsaved edits.
+The response's `data.diagnostics` array contains a `message`, a parser
+`code`, and the zero-based UTF-16 `start` and `length` of each syntax
+issue. A length of zero marks an insertion point. Valid expressions return
+an empty array. This method also works before opening a model.
+
+```json
+{ "jsonrpc": "2.0", "id": 33, "method": "expression.diagnose", "params": { "lang": "dax", "expression": "SUM(Sales[Amount]" } }
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 33,
+  "result": {
+    "data": { "diagnostics": [{ "start": 3, "length": 1, "message": "'(' has no matching closing bracket.", "code": "unbalancedGroup" }] },
+    "diagnostics": [],
+    "version": 0
+  }
+}
+```
+
+#### `dax.vocabulary`
+
+With empty parameters, returns `data.functions` and `data.keywords`,
+two sorted arrays of canonical DAX spellings. An editor can combine these
+with table, column and measure names from its session snapshot.
+
+```json
+{ "jsonrpc": "2.0", "id": 34, "method": "dax.vocabulary", "params": {} }
+```
+
+The example shows a few entries from each array.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 34,
+  "result": {
+    "data": { "functions": ["ABS", "ACCRINT", "ACCRINTM"], "keywords": ["DEFINE", "EVALUATE", "RETURN"] },
+    "diagnostics": [],
+    "version": 0
+  }
+}
+```
+
 #### `dax.check`
 
 The `tx validate` payload: DAX syntax and broken references across the model.
@@ -1143,10 +1238,239 @@ after every change and announces new results with `diagnostics.updated`;
 }
 ```
 
+#### `workspace.list`
+
+Lists workspaces even before a model is opened. `hiddenCount` counts workspaces
+without XMLA capacity. Browsing leaves the active connection and model untouched.
+
+```json
+{ "jsonrpc": "2.0", "id": "browse-1", "method": "workspace.list" }
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "browse-1",
+  "result": { "data": {
+    "workspaces": [{ "id": "00000000-0000-0000-0000-000000000001", "name": "Design", "server": "powerbi://api.powerbi.com/v1.0/myorg/Design" }],
+    "hiddenCount": 1
+  }, "diagnostics": [], "version": 0 }
+}
+```
+
+#### `workspace.models`
+
+Pass the `server` and `id` from the same workspace entry to browse its semantic
+models by REST with an XMLA fallback. For manual entry, pass only `server`. A
+workspace name or public-cloud Power BI `myorg` endpoint uses REST when the name
+matches one XMLA-capable workspace. Duplicate names require selection by ID.
+Other servers and unavailable catalog lookups use XMLA. This method returns model
+names with null compatibility and update metadata.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "browse-2", "method": "workspace.models",
+  "params": { "server": "powerbi://api.powerbi.com/v1.0/myorg/Design", "workspaceId": "00000000-0000-0000-0000-000000000001" }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "browse-2",
+  "result": { "data": {
+    "server": "powerbi://api.powerbi.com/v1.0/myorg/Design",
+    "models": [{ "name": "Sales", "compatibilityLevel": null, "lastUpdate": null }]
+  }, "diagnostics": [], "version": 0 }
+}
+```
+
+#### `workspace.parameters`
+
+For a local primary, pass the proposed mirror's `server` and `database`.
+The result includes the supported Power Query parameters from the saved model,
+the override values for this primary and destination, and an opaque revision.
+A parameter's `expression` is its primary M expression before the parameter
+metadata. The server does not need to deploy or refresh the mirror to list parameters.
+If the local model is a working copy of a live primary, choose a separate
+destination. Mirror parameter overrides cannot target that upstream primary.
+
+```json
+{
+  "jsonrpc": "2.0", "id": "parameters-1", "method": "workspace.parameters",
+  "params": { "server": "Finance", "database": "Sales Sandbox" }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0", "id": "parameters-1",
+  "result": { "data": {
+    "parameters": [{ "name": "Environment", "type": "Text", "expression": "\"production\"" }],
+    "overrides": { "Environment": "sandbox" }, "revision": "opaque-revision"
+  }, "diagnostics": [], "version": 0 }
+}
+```
+
+#### `workspace.configure`
+
+Send `{"enabled":true,"server":"Finance","database":"Sales"}` while a local model is open.
+Tomix validates the primary and probes the mirror using the same connection setup as
+`tx connect <local-model> Sales -w Finance`. The default behavior configures the
+mirror for future saves. Pass `overwrite: true` to acknowledge replacement of
+an existing mirror. Hosts advertising `workspace.deploy` also accept
+`deploy: true` to deploy the saved primary immediately. Send the reviewed
+previous mirror as `expectedWorkspace`, or `null` when enabling a first mirror.
+The host activates the new settings after the deployment succeeds. Its reply
+and `workspace.changed` include `deployed: true` for this operation.
+When the host advertises `workspace.parameters`, the deploy request can
+also include `parameterOverrides` and the `expectedParameterRevision` returned by
+`workspace.parameters`. Send the full map of parameter names to mirror values.
+Omit it to reuse the saved overrides for the primary and destination, or send
+`{}` to restore all primary values on the mirror. Enter text as raw strings,
+numbers using invariant notation, logical values as `true` or `false`, and dates
+and times in ISO format. The host validates the values before deployment.
+Subsequent `workspace.deploy` and mirror syncs apply the saved overrides.
+A stale revision returns `TOMIX_WORKSPACE_CHANGED`. Read `workspace.parameters`
+again before submitting updated values.
+Send `{"enabled":false}` to keep editing the local model independently.
+While enabling a mirror, the host reports when it reads the local model,
+checks the XMLA server, and saves the connection settings. The connection
+check has a 90-second deadline. Deployment can run longer. A progress event
+with `stage: "deploying"` marks the start of the remote write. After cancellation
+or a lost reply, read `session.status.data.workspace` to see which mirror is
+active. Its identity alone cannot verify the result of a redeployment to the same target.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "workspace-1",
+  "method": "workspace.configure",
+  "params": {
+    "enabled": true, "server": "Finance", "database": "Sales",
+    "deploy": true, "overwrite": true, "expectedWorkspace": null, "progressToken": "workspace-1"
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "workspace-1",
+  "result": {
+    "data": {
+      "enabled": true, "deployed": true,
+      "workspace": { "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Sales" }
+    },
+    "diagnostics": [],
+    "version": 12
+  }
+}
+```
+
+While enabled, `session.status.data.workspace` identifies the mirror by `server` and
+`database`. A `session.save` or `query.run` request may include that object as
+`expectedWorkspace`, or null when the client expects no mirror. A mismatch fails before
+a write or query. The `session.save` response includes `data.sync` when a mirror was targeted.
+It reports whether deployment succeeded after the primary save.
+
+#### `workspace.deploy`
+
+Send this request after the user confirms the displayed server and database.
+The host checks that the current mirror matches `expectedWorkspace` and deploys
+the local primary definition saved on disk, including connections, roles, role
+memberships, partitions, and incremental-refresh policies. This can replace
+processed partitions. Existing databases retain their model culture and
+collation. A new mirror uses the primary’s locale settings. Use `model.refresh`
+to load data afterward. Unapplied drafts and pending session edits remain
+available for editing.
+
+The reply identifies the database, server and deployment status. A successful
+deployment can include a `warning` for differing locale settings or from
+post-deployment validation. A lost
+connection after the XMLA write starts leaves its outcome uncertain. Check
+the database before repeating the deployment.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "deploy-1",
+  "method": "workspace.deploy",
+  "params": {
+    "expectedWorkspace": { "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Sales" },
+    "progressToken": "deploy-1"
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "deploy-1",
+  "result": {
+    "data": {
+      "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance",
+      "database": "Sales",
+      "status": "updated",
+      "durationMs": 3200,
+      "validation": { "issues": [], "errors": 0, "warnings": 0, "unprocessed": 0 }
+    },
+    "diagnostics": [],
+    "version": 12
+  }
+}
+```
+
+#### `deploy.parameters`, `deploy.preview`, `deploy.apply` and `deploy.discard`
+
+An editor can deploy a saved local primary directly to a Power BI workspace or
+XMLA server. Send `deploy.preview` with an explicit `server` (workspace name or
+server address) and `database`. The host opens the definition from disk and
+runs the same deployment checks and best practice rules as `tx deploy`. The
+active connection and any configured workspace mirror keep their settings.
+
+When the host advertises `deploy.parameters`, send that method with the same
+`server` and `database` to list supported Power Query parameters from the saved
+source. The response includes `parameters` with each `name`, `type`, and
+primary value `expression`. The `overrides` map contains remembered values if
+the chosen destination is the source's configured remote mirror. Other
+destinations start with an empty map.
+
+On `deploy.preview`, the optional `parameterOverrides` object specifies the
+complete set of substitutions for this deployment. Map each selected name to
+a string value, for example `{"Environment":"sandbox","LoadHistory":"false"}`.
+The host validates the values against the saved source's parameter types.
+Omitting the field uses the destination's normal defaults. Sending `{}`
+explicitly uses zero substitutions. One-off substitutions apply to the
+outgoing server definition and never update the source or remembered settings.
+
+The reply includes the resolved `server`, `database`, and an opaque `previewId`.
+Hosts supporting `deploy.parameters` also return the effective `parameterOverrides`
+for display, including when the destination is new.
+For a new database, `createsDatabase: true` means the full source will be
+deployed. For an existing database, `diff` contains the changes under the CLI
+preservation defaults for connections, partitions, shared expressions, roles,
+and members. Explicitly selected parameters take their reviewed values.
+If the destination cannot be read,
+`diffError` gives the reason. Show this reason before asking the user to
+confirm a deployment with an unavailable comparison.
+
+After confirmation, send `deploy.apply` with the returned `server`, `database`
+and `previewId` on the same connection. It deploys the saved source captured
+during preview. An editor can continue to hold unsaved changes. The host
+rechecks the destination and rejects a changed plan with
+`TOMIX_CONFIRMATION_REQUIRED`. A reviewed creation uses a create-only write.
+The response includes the deployment status, elapsed milliseconds, and
+available validation results. A diagnostic can report a committed deployment
+whose post-deployment checks failed.
+
+On dismissal, send `deploy.discard` with the `previewId`. The response field `data.discarded`
+indicates whether the client still held that preview. Applying consumes the
+preview. Another preview, closing the model, or disconnecting also releases
+it. Both preview and apply support `progressToken`.
+
 #### `query.run`
 
 The `tx query` payload, for server-backed sessions. `maxRows` caps the rows
-returned (`truncated` says whether it did). Cancel it with `$/cancelRequest`.
+returned (default 1,000). `truncated` reports whether there were more rows. Queries evaluate the saved server model, even while the session has pending edits. File-backed sessions query their configured workspace mirror or return `TOMIX_QUERY_NO_REMOTE_TARGET` when no mirror is configured. Cancel a query with `$/cancelRequest`.
 
 ```json
 {
@@ -1179,6 +1503,126 @@ returned (`truncated` says whether it did). Cancel it with `$/cancelRequest`.
     },
     "diagnostics": [],
     "version": 12
+  }
+}
+```
+
+#### `data.refresh`
+
+For a server-backed session or a local model with a named remote mirror,
+`session.status` includes `dataTarget` with its `server` and `database`.
+Display that target and the selected table when confirming a refresh. Send
+the reviewed target back as `expectedTarget`. The host checks it again and
+runs a full data refresh for the named table against the saved server model,
+honoring its incremental refresh policy. The operation preserves the editor's
+pending metadata changes and undo history. Server refresh requires processing
+permission. A file-only session returns `TOMIX_REFRESH_NO_REMOTE_TARGET`.
+The result includes the same table statistics as `model.refresh`. A `progressToken`
+enables request-scoped trace events. Cancellation uses the request ID.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 35,
+  "method": "data.refresh",
+  "params": {
+    "table": "Sales",
+    "expectedTarget": { "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Reporting" }
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 35,
+  "result": {
+    "data": {
+      "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Reporting",
+      "refreshType": "full", "durationMs": 1580, "tables": [], "totals": null
+    },
+    "diagnostics": [], "version": 12
+  }
+}
+```
+
+#### `model.refresh`
+
+Display the server and database from `dataTarget` in the `session.status` result and ask
+the user to confirm a refresh of the whole model. Pass that target as
+`expectedTarget`. The host checks it again and returns
+`TOMIX_CONFIRMATION_REQUIRED` if it changed. A local session without a
+remote mirror returns `TOMIX_REFRESH_NO_REMOTE_TARGET`.
+
+The server runs one full database refresh using the saved definition and its
+incremental refresh policies. This requires processing permission. Pending
+metadata edits and the editor's undo history are preserved. The reply
+arrives when processing finishes. An editor rollback affects metadata edits
+only. Processed data stays on the server.
+
+Hosts that support stopping server processing advertise `capabilities.refreshCancellation: true`
+in the `initialize` result. For either refresh method, send `$/cancelRequest` with the original
+request ID on the same connection. This targets the running XMLA command on the primary server
+or workspace mirror and keeps the model session open. Wait for the refresh reply. Error
+`-32800` confirms cancellation, a normal result means processing completed, and other errors
+describe failures.
+
+Pass a unique `progressToken` to receive activity from the XMLA session trace on
+the primary server or workspace mirror. Each `$/progress` message describes one
+update. Track tables by name because several can run concurrently. A completed
+table can become active again during post-load processing.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 36,
+  "method": "model.refresh",
+  "params": {
+    "progressToken": "refresh-36",
+    "expectedTarget": { "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Reporting" }
+  }
+}
+```
+
+While the request is running, a client might receive this notification.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "$/progress",
+  "params": {
+    "token": "refresh-36",
+    "message": "Refreshing Sales…",
+    "refresh": { "table": "Sales", "partition": "2026", "phase": "read", "rowsRead": 12500, "completed": false }
+  }
+}
+```
+
+`rowsRead` is the running count for the table. The partition, row count and
+phase are optional. Model-level updates omit `table` and can report phases such
+as committing. Use the response to determine success or failure, even if a
+commit notification arrives. When trace events are unavailable, the refresh
+still returns its normal response. Clients can measure elapsed time from
+submission independently of these notifications.
+
+The response's `durationMs` is the server operation's elapsed time. Each
+entry in `tables` can include `rows`, `queryMs`, `readMs`, `processMs`,
+and `totalMs` with a `partitions` breakdown. When tracing is unavailable,
+the host may still name in-scope tables with all counters zero and no
+partitions. Clients should display these metrics as unavailable. `totals`
+sums the table counters, including work that ran in parallel. Optional
+`phases` report object counts and wall-clock durations for model phases.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 36,
+  "result": {
+    "data": {
+      "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Reporting",
+      "refreshType": "full", "durationMs": 8274, "tables": [], "totals": null
+    },
+    "diagnostics": [], "version": 12
   }
 }
 ```
@@ -1249,15 +1693,38 @@ is present when the work is measurable.
 {
   "jsonrpc": "2.0",
   "method": "$/progress",
-  "params": { "token": "bpa-1", "message": "Evaluating rules", "percentage": 40 }
+  "params": { "token": "workspace-1", "message": "Checking the mirror on the XMLA server…" }
 }
 ```
 
 ### Session events
 
-The server sends these to every attached client, including the one whose
-request caused them. Events name what changed but never carry values: fetch
-values with `object.get` at the event's version.
+Model change events reach every attached client, including the one whose request caused
+the change. Fetch changed object values with `object.get` at the event's version.
+
+#### `query.completed`
+
+After a successful `query.run`, each other client that subscribed with `capabilities.queryResults`
+receives the originating `client` ID, the `query` text and a `result` with the same fields as
+`query.run` response data. The preview contains up to 1,000 rows. Its `rowCount` is the number
+of rows shown, and `truncated` indicates additional rows. The caller receives the requested
+rows in its normal response. Query previews are live and are not replayed on reconnect.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "method": "query.completed",
+  "params": {
+    "client": "agent-1",
+    "query": "EVALUATE ROW(\"value\", 1)",
+    "result": {
+      "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Sales",
+      "columns": [{ "name": "[value]", "type": "int64" }], "rows": [[1]],
+      "rowCount": 1, "truncated": false, "durationMs": 12
+    }
+  }
+}
+```
 
 #### `model.changed`
 
@@ -1309,6 +1776,14 @@ that need it fail with `TOMIX_SESSION_SOURCE_UNAVAILABLE`, and
   "method": "session.state",
   "params": { "previous": "clean", "state": "dirty", "version": 43 }
 }
+```
+
+#### `workspace.changed`
+
+Clients can refresh `session.status` to update the save and query destination.
+
+```json
+{ "jsonrpc": "2.0", "method": "workspace.changed", "params": { "enabled": false, "workspace": null } }
 ```
 
 #### `session.saved`

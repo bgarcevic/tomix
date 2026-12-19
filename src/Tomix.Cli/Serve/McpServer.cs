@@ -26,6 +26,7 @@ internal sealed class McpServer
 
         - With no model open, call session_open with the model's TMDL folder or .bim file. A model the person has open in tx ui is joined.
         - Read with object_get, object_find, model_tree and deps_get; they see the session's unsaved edits. Object paths are slash-separated: 'Sales/Amount'.
+        - Run DAX with query_run on a saved server model or workspace mirror. Editors watching the session receive the query and a result preview.
         - Group related edits between transaction_begin (with a label) and transaction_commit, so the person can undo them as one step.
         - While the session is open, change the model only through these tools; never edit its .tmdl or .bim files directly.
         - Save a TMDL folder or .bim file with session_save when the task is done and dax_check reports no new errors; git and undo can take it back. A session tx mcp holds on its own discards unsaved edits when it stops.

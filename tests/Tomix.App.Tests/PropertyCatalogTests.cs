@@ -124,7 +124,7 @@ public sealed class PropertyCatalogTests
     [InlineData(ModelObjectKind.DataSource,
         "name,description,isHidden,detail,expression,maxConnections,impersonationMode,isolation,timeout,contextExpression")]
     [InlineData(ModelObjectKind.Model,
-        "name,description,isHidden,detail,expression,compatibilityLevel,culture,collation,discourageImplicitMeasures,discourageCompositeModels,discourageReportMeasures,defaultMode,defaultDataView,maxParallelismPerQuery,maxParallelismPerRefresh,sourceQueryCulture,forceUniqueNames")]
+        "name,description,isHidden,detail,expression,compatibilityLevel,compatibilityMode,databaseName,databaseId,defaultPowerBIDataSourceVersion,culture,collation,discourageImplicitMeasures,discourageCompositeModels,discourageReportMeasures,defaultMode,defaultDataView,maxParallelismPerQuery,maxParallelismPerRefresh,sourceQueryCulture,forceUniqueNames")]
     public void For_PinsThePropertyContractPerKind(ModelObjectKind kind, string expectedKeys)
     {
         Assert.Equal(expectedKeys.Split(','), ModelPropertyCatalog.For(kind).Select(d => d.JsonKey));

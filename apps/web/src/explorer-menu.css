@@ -1,0 +1,48 @@
+.table-row .table-action-trigger {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    padding: 3px;
+    margin-inline-end: 2px;
+    opacity: 0;
+}
+.table-row:hover .table-action-trigger,
+.table-row:focus-within .table-action-trigger,
+.table-row.selected .table-action-trigger,
+.table-action-trigger[aria-expanded=true] {
+    opacity: 1;
+}
+@media (hover: none) {
+    .table-row .table-action-trigger { opacity: 1; }
+}
+.table-row .object-row {
+    flex: 1;
+    min-width: 0;
+}
+.table-row.selected .object-row small { color: inherit; }
+.explorer-table-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 4px;
+    min-width: min(164px, calc(100vw - 8px));
+    max-height: calc(100dvh - 8px);
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 4px 16px var(--modal-shadow);
+}
+.explorer-table-menu button {
+    display: flex;
+    justify-content: flex-start;
+    width: 100%;
+    background: transparent;
+    border: 0;
+}
+.explorer-table-menu button:focus-visible {
+    outline-offset: -2px;
+    background: var(--selection);
+    color: var(--selection-ink);
+}

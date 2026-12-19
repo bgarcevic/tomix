@@ -7,6 +7,7 @@ using Tomix.App;
 using Tomix.App.Auth;
 using Tomix.App.Config;
 using Tomix.App.Connect;
+using Tomix.App.Deploy;
 using Tomix.App.Format;
 using Tomix.App.State;
 using Tomix.App.Update;
@@ -225,6 +226,9 @@ internal static class Program
 
         var mutations = services.Mutations;
         Func<CliConnectionState?> loadCurrentSession = services.LoadCurrentSession;
+        var deployments = new DeployModelHandler(providers, services.State,
+            httpClient: httpClient, bpaRules: services.BpaRules, configDirectory: services.ConfigDirectory);
+        var opener = new SessionOpener(providers, services.State, services.Staging, deployments);
 
         var modules = new ICommandModule[]
         {
@@ -269,9 +273,7 @@ internal static class Program
                     session, sessionCommands, providers, formatter, services, httpClient, workspaceCatalog, cachedUsername)),
             new LsCommand(providers, services.State),
             new McpCommand(
-                providers,
-                services.State,
-                services.Staging,
+                opener,
                 version,
                 (session, sessionCommands) => BuildSessionRootCommand(
                     session, sessionCommands, providers, formatter, services, httpClient, workspaceCatalog, cachedUsername)),
@@ -283,9 +285,7 @@ internal static class Program
             new RmCommand(providers, services.State, mutations),
             new SaveCommand(providers, services.State, httpClient),
             new ServeCommand(
-                providers,
-                services.State,
-                services.Staging,
+                opener,
                 version,
                 (session, sessionCommands) => BuildSessionRootCommand(
                     session, sessionCommands, providers, formatter, services, httpClient, workspaceCatalog, cachedUsername)),
@@ -295,9 +295,7 @@ internal static class Program
             new StageCommand(providers, services.State, services.Staging, services.ConfigStore.ValidateOnSaveEnabled),
             new TestCommand(providers, services.State, loadCurrentSession),
             new UiCommand(
-                providers,
-                services.State,
-                services.Staging,
+                opener,
                 version,
                 (session, sessionCommands) => BuildSessionRootCommand(
                     session, sessionCommands, providers, formatter, services, httpClient, workspaceCatalog, cachedUsername)),

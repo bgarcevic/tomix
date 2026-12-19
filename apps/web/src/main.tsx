@@ -1,0 +1,989 @@
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import tomixIcon from '../../desktop/icons/tomix.svg?no-inline';
+import {
+    AlertCircle,
+    Braces,
+    Check,
+    ChevronRight,
+    Circle,
+    Database,
+    GitPullRequest,
+    Layers3,
+    LoaderCircle,
+    Moon,
+    Play,
+    RotateCcw,
+    Save,
+    SquareTerminal,
+    Sun,
+    Undo2,
+    X,
+} from 'lucide-react';
+import { CreateObject, objectLabel, type CreateInput } from './CreateObject';
+import { BulkPanel } from './BulkPanel';
+import { Changes } from './Changes';
+import { QueryWorkspace, useQueryTabs } from './QueryWorkspace';
+import { canRefresh, RefreshButton, RefreshReview, useDataRefresh } from './DataRefresh';
+import { RefreshLog, RefreshLogButton } from './RefreshLog';
+import { canPreviewTable, TableData } from './TableData';
+import { WorkspaceMode } from './WorkspaceMode';
+import { DeployModel } from './DeployModel';
+import { Editor } from './Editor';
+import { PanelToggle, WorkspacePanels } from './WorkspacePanels';
+import { usePanelPreferences } from './panelPreferences';
+import { Explorer, ObjectIcon } from './Explorer';
+import { tablePath } from './session';
+import { countQuery, daxReference, previewQuery } from './daxQueries';
+import { ColumnWorkspace, ColumnMetadata } from './ColumnWorkspace';
+import type { TableAction } from './ExplorerTableMenu';
+import { ModelFileMenu } from './ModelFileMenu';
+import { ToolbarMenu } from './ToolbarMenu';
+import { DependencyPanel, Inspector, Modal } from './Inspector';
+import {
+    changedKeys,
+    conflicting,
+    expressionField,
+    expressionLanguage,
+    propertyLabel,
+    valuesOf,
+    type Draft,
+} from './properties';
+import { useSession } from './useSession';
+import { useAppearance } from './useAppearance';
+import type { Dependencies, Detail, LiveSession, ModelObject } from './session';
+import './styles.css';
+
+type Tab = 'Model' | 'Queries' | 'Changes';
+function leaf(path = '') {
+    return (
+        path
+            .replace(/[\\/]+$/, '')
+            .split(/[\\/]/)
+            .pop() || ''
+    );
+}
+function message(error: unknown) {
+    return error instanceof Error ? error.message : String(error);
+}
+
+function App() {
+    const { session, refreshSession, model, status, updateMirror, history, events, queryRuns, recordQuery, capabilities, connection, error, setError } =
+        useSession();
+    const panelSettings = usePanelPreferences();
+    const { mode, choose } = useAppearance();
+    const dataRefresh = useDataRefresh();
+    const nextMode = mode === 'dark' ? 'light' : 'dark';
+    const themeLabel = `Switch to ${nextMode} mode`;
+    const [tab, setTab] = useState<Tab>('Model');
+    const [selection, setSelection] = useState<ModelObject>();
+    const creatingId = useRef('');
+    const [bulkIds, setBulkIds] = useState<Set<string>>(new Set());
+    const [bulkDirty, setBulkDirty] = useState(false);
+    const [detail, setDetail] = useState<Detail>();
+    const [deps, setDeps] = useState<Dependencies>();
+    const [depsError, setDepsError] = useState('');
+    const [draft, setDraft] = useState<Draft>();
+    const [busy, setBusy] = useState(false);
+    const busyRef = useRef(false);
+    const [notice, setNotice] = useState('');
+    const [deploymentWarning, setDeploymentWarning] = useState('');
+    const [configuringWorkspace, setConfiguringWorkspace] = useState(false);
+    const [appliedDrafts, setAppliedDrafts] = useState<Record<string, Draft>>({});
+    const lastSession = useRef(session);
+    if (session) lastSession.current = session;
+    const [dialog, setDialog] = useState<'new' | 'delete' | 'reload' | 'overwrite' | null>(null);
+    const [measureTableId, setMeasureTableId] = useState<string>();
+    const [preview, setPreview] = useState<{ table: ModelObject; source: string; session: LiveSession }>();
+    const [createDirty, setCreateDirty] = useState(false);
+    const [removeTarget, setRemoveTarget] = useState<ModelObject>();
+    const queries = useQueryTabs();
+    const [seenQuery, setSeenQuery] = useState(0);
+    const [revision, setRevision] = useState(0);
+    const selected = model.root && model.root.id === selection?.id ? model.root :
+        model.objects.find((o) => o.id === selection?.id) || selection;
+    const inspectingModel = selected?.type === 'Model';
+    const dataSource = JSON.stringify([status?.model, status?.database, status?.workspace, status?.dataTarget]);
+    const bulkMeasures = model.objects.filter((o) => bulkIds.has(o.id));
+    const bulk = bulkMeasures.length > 1;
+    const propertiesAvailable = tab === 'Model' && !bulk && !inspectingModel;
+    const leftPanel = panelSettings.panels.explorerRight ? 'properties' : 'explorer';
+    const rightPanel = leftPanel === 'explorer' ? 'properties' : 'explorer';
+    const properties = detail && valuesOf(detail);
+    const values = draft
+        ? { ...properties, ...Object.fromEntries(changedKeys(draft).map((k) => [k, draft.values[k]])) }
+        : properties;
+    const conflict = draft && properties && conflicting(draft, properties);
+    const codeField = detail && expressionField(detail);
+    const language = detail ? expressionLanguage(detail) : 'dax';
+    const languageLabel = language === 'powerquery' ? 'Power Query M' : language === 'dax' ? 'DAX' : 'Text';
+    const measure = selected?.type === 'Measure';
+    const column = selected?.type === 'Column' || selected?.type === 'CalculatedColumn';
+    const owner = column && selected ? model.objects.find(o => o.type === 'Table' && o.path === tablePath(selected.path)) : undefined;
+    const modelName =
+        leaf(status?.model?.replace(/[\\/]definition[\\/]?$/i, '')).replace(/\.SemanticModel$/i, '') ||
+        model.name ||
+        'Model';
+    const pendingDraft = bulkDirty || !!draft || (dialog === 'new' && createDirty);
+    const readonly = busy || !session;
+    const canApply = !readonly && !!draft && detail?.id === draft.id && selected?.id === draft.id &&
+        !conflict && (!Object.hasOwn(draft.values, 'name') || !!draft.values.name.trim()) &&
+        (!measure || !!draft.values.expression?.trim());
+    const canSave = !readonly && !!status && !status.transaction && status.state !== 'stale' &&
+        !status.sourceUnavailable && !bulkDirty && (draft ? canApply : status.dirty || !!status.workspace);
+    const canUseHistory = !readonly && !pendingDraft && !status?.transaction;
+    const canUndo = canUseHistory && !!status?.undoSteps;
+    const canRedo = canUseHistory && !!status?.redoSteps;
+    const previewValid = preview && preview.session === session && preview.source === dataSource &&
+        model.objects.some(o => o.id === preview.table.id && o.name === preview.table.name) &&
+        canPreviewTable(preview.table.name, session, status, capabilities, readonly, dataRefresh);
+    useEffect(() => {
+        if (preview && !previewValid) setPreview(undefined);
+    }, [preview, previewValid]);
+    const latestQuery = queryRuns[0]?.id ?? 0;
+    useEffect(() => {
+        if (tab === 'Queries') setSeenQuery(latestQuery);
+    }, [tab, latestQuery]);
+
+    // Choose an existing measure for the initial view. A deleted object can retain its local draft.
+    useEffect(() => {
+        if (draft || !status) return;
+        if (selection && (model.root?.id === selection.id || model.objects.some((o) => o.id === selection.id))) {
+            creatingId.current = '';
+            return;
+        }
+        if (selection && creatingId.current === selection.id) return;
+        setDetail(undefined);
+        setDeps(undefined);
+        setDepsError('');
+        setSelection(
+            model.objects.find((o) => o.type === 'Measure' && o.name === 'Profit %') ||
+                model.objects.find((o) => o.type === 'Measure') ||
+                model.objects[0] || model.root,
+        );
+    }, [model, selection, draft]);
+
+    useEffect(() => {
+        let active = true;
+        if (!selected) {
+            setDetail(undefined);
+            setDeps(undefined);
+            return;
+        }
+        if (!session) return;
+        const params = { id: selected.id, type: selected.type, editable: true };
+        session
+            .call<Detail>('object.get', params)
+            .then((data) => {
+                if (active) setDetail(data);
+            })
+            .catch((e) => {
+                if (active) {
+                    setError(message(e));
+                    setDetail(undefined);
+                }
+            });
+        if (measure || column)
+            session
+                .call<Dependencies>('deps.get', column ? { id: selected.id } : { path: selected.path })
+                .then((data) => {
+                    if (active) {
+                        setDeps(data);
+                        setDepsError('');
+                    }
+                })
+                .catch((e) => {
+                    if (active) {
+                        setDeps(undefined);
+                        setDepsError(message(e));
+                    }
+                });
+        return () => {
+            active = false;
+        };
+    }, [session, selected?.id, selected?.path, status?.version, revision]);
+
+    useEffect(() => {
+        const unsaved = pendingDraft || queries.unsaved;
+        document.documentElement.dataset.unsavedDraft = String(unsaved);
+        if (!unsaved) return;
+        const guard = (e: BeforeUnloadEvent) => {
+            e.preventDefault();
+            e.returnValue = '';
+        };
+        window.addEventListener('beforeunload', guard);
+        return () => window.removeEventListener('beforeunload', guard);
+    }, [pendingDraft, queries.unsaved]);
+
+    function leaveBulk() {
+        if (bulkDirty && !window.confirm('Discard your unapplied bulk edits?')) return false;
+        setBulkDirty(false);
+        return true;
+    }
+    function go(tab: Tab) {
+        if (busyRef.current || (tab !== 'Model' && !leaveBulk())) return;
+        setTab(tab);
+    }
+    function toggleMeasure(o: ModelObject) {
+        if (busyRef.current || !leaveBulk()) return;
+        if (draft && !window.confirm('Discard your unapplied object edits?')) return;
+        setDraft(undefined);
+        const next = new Set(bulk ? bulkIds : selected?.type === 'Measure' ? [selected.id] : []);
+        if (!next.delete(o.id)) next.add(o.id);
+        if (next.size < 2) {
+            setBulkIds(new Set());
+            select(model.objects.find((n) => next.has(n.id)) || o);
+        } else {
+            setBulkIds(next);
+            setTab('Model');
+        }
+    }
+    function select(o: ModelObject) {
+        if (busyRef.current || !leaveBulk()) return;
+        setBulkIds(new Set());
+        if (o.id !== selected?.id) {
+            if (draft && !window.confirm('Discard your unapplied edits to this object?')) return;
+            setDetail(undefined);
+            setDeps(undefined);
+            setDepsError('');
+            setDraft(undefined);
+            setSelection(o);
+        }
+        setTab('Model');
+        setError('');
+        setNotice('');
+    }
+    function edit(field: string, value: string) {
+        if (
+            !selected ||
+            !properties ||
+            !detail?.writableProperties?.includes(field) ||
+            !session ||
+            busyRef.current ||
+            detail.id !== selected.id
+        )
+            return;
+        setDraft((old) => {
+            // Newly touched fields start from the latest session value, even if a different field already has a draft.
+            const base = { ...(old?.base || properties) };
+            if (!old || old.base[field] === old.values[field]) base[field] = properties[field];
+            const next = {
+                id: selected.id,
+                base,
+                values: { ...(old?.values || properties), [field]: value },
+            };
+            return changedKeys(next).length ? next : undefined;
+        });
+    }
+    async function act(work: () => Promise<void>) {
+        if (!session || busyRef.current) return;
+        busyRef.current = true;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            await work();
+        } catch (e) {
+            setError(message(e));
+        } finally {
+            busyRef.current = false;
+            setBusy(false);
+        }
+    }
+    async function apply(saveAfterApply = false) {
+        if (!session || !draft || !selected || !canApply) return;
+        const change = Object.fromEntries(changedKeys(draft).map((k) => [k, draft.values[k]]));
+        await act(async () => {
+            // Compare and write under the same lease so another client cannot overwrite this draft between the two.
+            await session.call('transaction.begin', { label: `Edit ${selected.name}` });
+            try {
+                const live = valuesOf(
+                    await session.call<Detail>('object.get', {
+                        id: draft.id,
+                        type: selected.type,
+                        editable: true,
+                    }),
+                );
+                if (conflicting(draft, live))
+                    throw new Error(
+                        'This object changed in the session. Review your draft, then discard it to load the latest version.',
+                    );
+                await session.call('object.set', { id: draft.id, type: selected.type, set: change });
+                const committed = await session.call<{ transaction: string }>('transaction.commit');
+                setAppliedDrafts((previous) => ({ ...previous, [committed.transaction]: draft }));
+            } catch (e) {
+                try {
+                    await session.call('transaction.rollback');
+                } catch (rollback) {
+                    throw new Error(
+                        `${message(e)} · ${message(rollback)}. Check the session history before retrying.`,
+                    );
+                }
+                throw e;
+            }
+
+            setDraft(undefined);
+            setRevision((v) => v + 1);
+            if (saveAfterApply) await persistModel();
+            else {
+                await refreshSession();
+                setNotice('Applied to session');
+            }
+        });
+    }
+    function historyAction(method: 'session.undo' | 'session.redo') {
+        if (!session || !(method === 'session.undo' ? canUndo : canRedo)) return;
+        void act(async () => {
+            await session.call(method);
+            await refreshSession();
+            setNotice(method === 'session.undo' ? 'Undid last step' : 'Redid last step');
+        });
+    }
+    function save() {
+        if (!canSave) {
+            if (bulkDirty) setNotice('Apply your bulk edits before saving the model.');
+            else if (draft && !canApply) setNotice('Review your unapplied edits in the model editor before saving.');
+            else if (status && !readonly && !status.dirty && !status.workspace && !draft) setNotice('No model changes to save.');
+            return;
+        }
+        if (draft) void apply(true);
+        else void act(() => persistModel());
+    }
+    async function persistModel(force = false) {
+        if (!session) return;
+        const { sync } = await session.call<{ sync?: { status: string; warning?: string; target?: string } }>(
+            'session.save',
+            {
+                ...(force ? { force } : {}),
+                ...(capabilities.includes('workspace.configure')
+                    ? { expectedWorkspace: status?.workspace ?? null }
+                    : {}),
+            },
+        );
+        if (sync?.warning) throw new Error(sync.warning);
+        await refreshSession();
+        setNotice(sync?.status === 'succeeded' ? `Saved and synced to ${sync.target}` : 'Model saved');
+    }
+    const shortcut = useEffectEvent((event: KeyboardEvent) => {
+        if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey === event.metaKey) return;
+        const key = event.key.toLowerCase();
+        const modalOpen = !!document.querySelector('dialog[open]');
+        if (!modalOpen && key === 's' && event.shiftKey) {
+            event.preventDefault();
+            if (!event.repeat) panelSettings.change({ explorerOpen: !panelSettings.panels.explorerOpen });
+            return;
+        }
+        if (!modalOpen && key === 'k' && !event.shiftKey && !panelSettings.panels.explorerOpen) {
+            event.preventDefault();
+            panelSettings.change({ explorerOpen: true });
+            requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.explorer input')?.focus());
+            return;
+        }
+        if (key === 's' && !event.shiftKey) {
+            event.preventDefault();
+            if (!modalOpen && !event.repeat && !busyRef.current) save();
+            return;
+        }
+        const undo = key === 'z' && !event.shiftKey;
+        const redo = (key === 'y' && !event.shiftKey) || (key === 'z' && event.shiftKey);
+        if (!undo && !redo) return;
+        const target = event.target instanceof Element ? event.target : null;
+        if (target?.closest('.monaco-editor')) return;
+        if (target?.closest('input, textarea, [contenteditable="true"]')) {
+            // Use Chromium's native text history, including Cmd+Y on macOS.
+            event.preventDefault();
+            document.execCommand(undo ? 'undo' : 'redo');
+            return;
+        }
+        if (modalOpen || tab === 'Queries') return;
+        event.preventDefault();
+        if (!event.repeat) historyAction(undo ? 'session.undo' : 'session.redo');
+    });
+    useEffect(() => {
+        window.addEventListener('keydown', shortcut, true);
+        return () => window.removeEventListener('keydown', shortcut, true);
+    }, []);
+    function newObject(tableId?: string) {
+        if (draft || bulkDirty) {
+            setError('Apply or discard your draft before creating another object.');
+            return;
+        }
+        setMeasureTableId(tableId);
+        setCreateDirty(false);
+        setDialog('new');
+        setError('');
+    }
+    function tableActions(table: ModelObject) {
+        return {
+            preview: canPreviewTable(table.name, session, status, capabilities, readonly, dataRefresh),
+            queryPreview: !readonly,
+            queryCount: !readonly,
+            refresh: canRefresh({ kind: 'table', table: table.name }, dataRefresh, session, status, capabilities, readonly),
+            newMeasure: !readonly && !draft && !bulkDirty && capabilities.includes('object.add'),
+        };
+    }
+    function openTableQuery(table: ModelObject, count = false) {
+        if (busyRef.current || !leaveBulk()) return;
+        setPreview(undefined);
+        const query = count ? countQuery(table.name) : previewQuery(table.name);
+        queries.add(query, table.name + (count ? ' · Count' : ' · Preview'));
+        setTab('Queries');
+    }
+    function onTableAction(action: TableAction, table: ModelObject) {
+        if (!session || !tableActions(table)[action]) return;
+        if (action === 'newMeasure') newObject(table.id);
+        else if (action === 'queryPreview' || action === 'queryCount') openTableQuery(table, action === 'queryCount');
+        else if (action === 'refresh') dataRefresh.requestReview({ kind: 'table', table: table.name }, session, status);
+        else setPreview({ table, source: dataSource, session });
+    }
+    function createObject(input: CreateInput) {
+        if (!session) return;
+        void act(async () => {
+            await session.call('transaction.begin', { label: `Create ${input.label.toLowerCase()}` });
+            let newId: string | undefined;
+            try {
+                const added = await session.call<{ added: string }>('object.add', input.params);
+                // The path parser normalizes some names. Never commit an object under a different name.
+                if (added.added !== input.expectedDisplay)
+                    throw new Error(
+                        `The backend interpreted this path as “${added.added}”. Choose a different name.`,
+                    );
+                const committed = await session.call<{
+                    changes: { id: string; objectKind: string; change: string }[];
+                }>('transaction.commit');
+                newId = committed.changes.find(
+                    (change) => change.change === 'added' && change.objectKind === input.modelType,
+                )?.id;
+            } catch (e) {
+                try {
+                    await session.call('transaction.rollback');
+                } catch (rollback) {
+                    throw new Error(
+                        `${message(e)} · ${message(rollback)}. Check the session history before retrying.`,
+                    );
+                }
+                throw e;
+            }
+            setDialog(null);
+            setCreateDirty(false);
+            setTab('Model');
+            setNotice(`${input.label} created`);
+            setBulkIds(new Set());
+            if (newId) {
+                const object = await session.call<Detail>('object.get', {
+                    id: newId,
+                    type: input.modelType,
+                    editable: true,
+                });
+                creatingId.current = newId;
+                setSelection({
+                    id: object.id,
+                    path: object.path,
+                    name: String(object.properties.name),
+                    type: input.modelType,
+                });
+                setDetail(object);
+                setDeps(undefined);
+                setRevision((v) => v + 1);
+            }
+        });
+    }
+    function deleteObject() {
+        if (!session || !removeTarget) return;
+        void act(async () => {
+            await session.call('object.remove', { id: removeTarget.id, type: removeTarget.type });
+            setDraft(undefined);
+            setDetail(undefined);
+            setSelection(undefined);
+            setDialog(null);
+            setRemoveTarget(undefined);
+            setNotice(`${objectLabel(removeTarget.type)} deleted`);
+        });
+    }
+    function testMeasure() {
+        if (!selected) return;
+        const ref = selected.name.replaceAll(']', ']]');
+        queries.add(`EVALUATE\nROW(\n    "${selected.name.replaceAll('"', '""')}",\n    [${ref}]\n)`, selected.name);
+        setTab('Queries');
+    }
+    function closeDialog() {
+        if (busyRef.current) return;
+        if (dialog === 'new' && createDirty && !window.confirm('Discard this new object draft?')) return;
+        setDialog(null);
+        setError('');
+    }
+    const errorBanner = error && (
+        <div className="banner error" role="alert">
+            <AlertCircle size={16} />
+            <span>{error}</span>
+            <button aria-label="Dismiss error" onClick={() => setError('')}>
+                <X size={15} />
+            </button>
+        </div>
+    );
+
+    return (
+        <div className="app-shell">
+            <header className="topbar">
+                <div className="brand">
+                    <img src={`${tomixIcon}#badge`} width="31" height="31" alt="Tomix" />
+                    <strong aria-hidden="true">tomix</strong>
+                </div>
+                <PanelToggle side={leftPanel} settings={panelSettings} disabled={leftPanel === 'properties' && !propertiesAvailable} />
+                <ModelFileMenu onError={setError} />
+                <ToolbarMenu label="Model">
+                    {model.root && <button role="menuitem" disabled={readonly} onClick={() => select(model.root!)}>
+                        <ObjectIcon type="Model" />Properties
+                    </button>}
+                    <DeployModel session={session} status={status} pending={!!status?.dirty || pendingDraft}
+                        capabilities={capabilities} disabled={readonly || configuringWorkspace || dataRefresh.busy}
+                        onNotice={setNotice} onWarning={setDeploymentWarning} />
+                    <RefreshButton scope={{ kind: 'model' }} refresh={dataRefresh} session={session}
+                        status={status} capabilities={capabilities} disabled={readonly} />
+                </ToolbarMenu>
+                <span className="model-title" title={status?.model}>
+                    {modelName}
+                </span>
+                <nav aria-label="Workspace">
+                    {(['Model', 'Queries', 'Changes'] as const).map((name, i) => {
+                        const Icon = [Layers3, SquareTerminal, GitPullRequest][i];
+                        return (
+                            <button
+                                key={name}
+                                onClick={() => go(name)}
+                                className={tab === name ? 'active' : ''}
+                                aria-current={tab === name ? 'page' : undefined}
+                            >
+                                <Icon size={15} />
+                                {name === 'Model' ? 'Model editor' : name}
+                                {name === 'Queries' && tab !== name && latestQuery > seenQuery && (
+                                    <span className="pending-dot" aria-label="New query results" />
+                                )}
+                                {name === 'Changes' && status?.dirty && (
+                                    <span className="pending-dot" aria-label="Unsaved edits" />
+                                )}
+                            </button>
+                        );
+                    })}
+                </nav>
+                <div className="top-actions">
+                    <PanelToggle side={rightPanel} settings={panelSettings} disabled={rightPanel === 'properties' && !propertiesAvailable} />
+                    <button className="theme-toggle" title={themeLabel} aria-label={themeLabel}
+                        onClick={() => void choose(nextMode).catch(reason => setError(message(reason)))}>
+                        {mode === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+                    </button>
+                    {lastSession.current && status?.canReload && capabilities.includes('workspace.configure') && (
+                        <WorkspaceMode session={lastSession.current} status={status} capabilities={capabilities}
+                            disabled={readonly || dataRefresh.busy} pending={status.dirty || pendingDraft}
+                            onMirror={updateMirror} onNotice={setNotice} onWarning={setDeploymentWarning}
+                            onBusyChange={setConfiguringWorkspace} />
+                    )}
+                    <button
+                        className="undo"
+                        title="Undo last session edit"
+                        aria-label="Undo last session edit"
+                        aria-keyshortcuts={tab === 'Queries' ? undefined : 'Control+Z Meta+Z'}
+                        disabled={!canUndo}
+                        onClick={() => historyAction('session.undo')}
+                    >
+                        <Undo2 size={17} />
+                    </button>
+                    <button className="primary" onClick={() => go('Changes')}>
+                        <Save size={15} />
+                        Review &amp; save
+                    </button>
+                </div>
+            </header>
+            {!dialog && errorBanner}
+            {deploymentWarning && <div className="banner warning" role="status">
+                <AlertCircle size={16} /><span>{deploymentWarning}</span>
+                <button aria-label="Dismiss deployment warning" onClick={() => setDeploymentWarning('')}><X size={15} /></button>
+            </div>}
+            <RefreshReview refresh={dataRefresh} session={session} status={status} capabilities={capabilities}
+                disabled={readonly} objects={model.objects} />
+            {status?.state === 'stale' && (
+                <div className="banner warning">
+                    <AlertCircle size={16} />
+                    <span>The model changed outside this session.</span>
+                    {status.canReload && (
+                        <button disabled={readonly || !!draft} onClick={() => setDialog('reload')}>
+                            Reload from disk…
+                        </button>
+                    )}
+                    <button disabled={readonly || !!draft} onClick={() => setDialog('overwrite')}>
+                        Keep session version…
+                    </button>
+                </div>
+            )}
+            {status?.sourceUnavailable && (
+                <div className="banner warning" role="status">
+                    The model server is unreachable. Session edits are retained.
+                </div>
+            )}
+            <WorkspacePanels settings={panelSettings}
+                properties={propertiesAvailable ? handle => <Inspector dockHandle={handle}
+                    selected={selected}
+                    detail={detail}
+                    values={values}
+                    edit={edit}
+                    remove={() => {
+                        if (draft)
+                            setError('Apply or discard your draft before deleting this object.');
+                        else {
+                            setRemoveTarget(selected);
+                            setDialog('delete');
+                        }
+                    }}
+                    disabled={readonly}
+                /> : undefined}
+                explorer={handle => <Explorer dockHandle={handle}
+                    insertReference={tab === 'Queries' ? object => {
+                        const text = daxReference(object, model.objects);
+                        if (text) queries.active.document.insert(text);
+                    } : undefined}
+                    root={model.root}
+                    objects={model.objects}
+                    selected={selected}
+                    select={select}
+                    tableActions={tableActions}
+                    onTableAction={onTableAction}
+                    newObject={() => newObject()}
+                    disabled={readonly}
+                    bulkIds={bulkIds}
+                    toggleMeasure={toggleMeasure}
+                />}>
+                {tab === 'Model' && bulk && lastSession.current && (
+                    <BulkPanel
+                        key={[...bulkIds].sort().join(',')}
+                        measures={bulkMeasures}
+                        session={lastSession.current}
+                        disabled={readonly}
+                        setBusy={(value) => {
+                            busyRef.current = value;
+                            setBusy(value);
+                        }}
+                        onDirtyChange={setBulkDirty}
+                        onDone={() => setNotice('Bulk edits applied to session')}
+                    />
+                )}
+                {tab === 'Model' && !bulk && (
+                    <>
+                        <div className={'sheet model-sheet' + (column ? ' column-sheet' : '')}>
+                            {selected ? (
+                                <>
+                                    <div className="breadcrumb">
+                                        {owner ? <span>{owner.name} <ChevronRight size={12} /></span> : selected.path
+                                            .split('/')
+                                            .slice(0, -1)
+                                            .map((part, i) => (
+                                                <span key={i}>
+                                                    {part} <ChevronRight size={12} />
+                                                </span>
+                                            ))}
+                                        {owner ? (selected.type === 'Column' ? 'Column' : 'Calculated column')
+                                            : inspectingModel ? modelName : values?.displayFolder || selected.type}
+                                    </div>
+                                    <div className="page-heading">
+                                        <div className="heading-icon">
+                                            <ObjectIcon type={selected.type} size={24} />
+                                        </div>
+                                        <h1>{inspectingModel ? 'Properties' : selected.name}</h1>
+                                    </div>
+                                    {owner && detail && <ColumnMetadata detail={detail} values={values} />}
+                                    {inspectingModel && <Inspector selected={selected} detail={detail} values={values}
+                                        edit={edit} disabled={readonly} />}
+                                    {codeField && (
+                                        <div className="editor-card">
+                                            <div className="editor-label">
+                                                <span>
+                                                    <Braces size={15} />
+                                                    {propertyLabel(codeField!)}
+                                                </span>
+                                                <small>{languageLabel}</small>
+                                            </div>
+                                            {values ? (
+                                                <Editor
+                                                    key={selected.id}
+                                                    session={session}
+                                                    capabilities={capabilities}
+                                                    objects={model.objects}
+                                                    mode={mode}
+                                                    value={values[codeField!] ?? ''}
+                                                    label={`${languageLabel} expression`}
+                                                    language={language}
+                                                    readOnly={readonly || !detail}
+                                                    onChange={(v) => edit(codeField!, v)}
+                                                />
+                                            ) : (
+                                                <div className="loading">
+                                                    <LoaderCircle size={16} />
+                                                    Loading expression…
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                    {selected.type === 'Relationship' && detail && (
+                                        <div className="relationship-endpoints">
+                                            <div>
+                                                <small>From column</small>
+                                                <strong>{String(detail.properties.fromColumn)}</strong>
+                                            </div>
+                                            <span aria-hidden="true">→</span>
+                                            <div>
+                                                <small>To column</small>
+                                                <strong>{String(detail.properties.toColumn)}</strong>
+                                            </div>
+                                        </div>
+                                    )}
+                                    {(draft || codeField || measure) && (
+                                        <div className="action-row">
+                                            {draft ? (
+                                                <>
+                                                    <button
+                                                        className="primary"
+                                                        disabled={!canApply}
+                                                        onClick={() => void apply()}
+                                                    >
+                                                        <Check size={15} />
+                                                        Apply edits
+                                                    </button>
+                                                    <button
+                                                        onClick={() => {
+                                                            setDraft(undefined);
+                                                            setRevision((v) => v + 1);
+                                                        }}
+                                                        disabled={busy}
+                                                    >
+                                                        <RotateCcw size={14} />
+                                                        Discard draft
+                                                    </button>
+                                                </>
+                                            ) : measure ? (
+                                                <button
+                                                    className="primary"
+                                                    disabled={readonly}
+                                                    onClick={testMeasure}
+                                                >
+                                                    <Play size={14} />
+                                                    Test measure
+                                                </button>
+                                            ) : null}
+                                            <span className="edit-status">
+                                                {draft
+                                                    ? conflict
+                                                        ? 'Object changed in session'
+                                                        : 'Unapplied draft'
+                                                    : status?.dirty
+                                                      ? 'Unsaved session'
+                                                      : 'Saved definition'}
+                                            </span>
+                                        </div>
+                                    )}
+                                    {measure && (
+                                        <DependencyPanel
+                                            name={selected.name}
+                                            deps={deps}
+                                            error={depsError}
+                                            select={(path) => {
+                                                const obj = model.objects.find((o) => o.path === path);
+                                                if (obj) select(obj);
+                                                else
+                                                    setError(
+                                                        `The dependency ${path} is unavailable in this session.`,
+                                                    );
+                                            }}
+                                        />
+                                    )}
+                                    {owner && <ColumnWorkspace key={JSON.stringify([selected.id, dataSource])}
+                                        table={owner} column={selected} objects={model.objects} select={select}
+                                        detail={detail} values={values} deps={deps} error={depsError}
+                                        session={session} status={status} capabilities={capabilities}
+                                        disabled={readonly} refresh={dataRefresh} />}
+                                    {selected.type === 'Table' && (
+                                        <TableData
+                                            key={JSON.stringify([selected.id, selected.name, dataSource])}
+                                            table={selected.name}
+                                            openQuery={() => openTableQuery(selected)}
+                                            session={session}
+                                            status={status}
+                                            capabilities={capabilities}
+                                            disabled={readonly}
+                                            refresh={dataRefresh}
+                                        />
+                                    )}
+                                    {!owner && !measure && !codeField && !inspectingModel && selected.type !== 'Relationship' && (
+                                        <section className="object-summary">
+                                            <h2>
+                                                {selected.type === 'Table'
+                                                    ? 'Table contents'
+                                                    : 'Object details'}
+                                            </h2>
+                                            {selected.type === 'Table' ? (
+                                                model.objects
+                                                    .filter((o) => o.path.startsWith(selected.path + '/'))
+                                                    .map((o) => (
+                                                        <button key={o.id} onClick={() => select(o)}>
+                                                            <ObjectIcon type={o.type} />
+                                                            <span>{o.name}</span>
+                                                            <small>{o.type}</small>
+                                                            <ChevronRight size={14} />
+                                                        </button>
+                                                    ))
+                                            ) : (
+                                                <p>{selected.path}</p>
+                                            )}
+                                        </section>
+                                    )}
+                                </>
+                            ) : (
+                                <div className="empty-message">
+                                    <Database />
+                                    <span>
+                                        {model.objects.length
+                                            ? 'Select an object to inspect.'
+                                            : status
+                                              ? 'The model has no objects.'
+                                              : 'Opening model session…'}
+                                    </span>
+                                </div>
+                            )}
+                        </div>
+                    </>
+                )}
+                {tab === 'Queries' && (
+                    <QueryWorkspace
+                        panelSettings={panelSettings}
+                        workspace={queries}
+                        session={session}
+                        status={status}
+                        mode={mode}
+                        objects={model.objects}
+                        capabilities={capabilities}
+                        runs={queryRuns}
+                        record={recordQuery}
+                        busy={busy}
+                    />
+                )}
+                {tab === 'Changes' && (
+                    <Changes
+                        status={status}
+                        steps={history}
+                        events={events}
+                        appliedDrafts={appliedDrafts}
+                        draft={draft}
+                        canUndo={canUndo}
+                        canRedo={canRedo}
+                        canSave={canSave}
+                        onEdit={() => setTab('Model')}
+                        undo={() => historyAction('session.undo')}
+                        redo={() => historyAction('session.redo')}
+                        save={save}
+                    />
+                )}
+            </WorkspacePanels>
+            <RefreshLog refresh={dataRefresh} />
+            <footer>
+                <span>
+                    <Database size={13} />
+                    {status?.canReload === false
+                        ? 'Server model'
+                        : /\.bim$/i.test(status?.model || '')
+                          ? 'Local BIM'
+                          : 'Local model'}
+                </span>
+                <i />
+                <span className={pendingDraft || status?.dirty ? 'pending' : ''}>
+                    <Circle size={7} fill="currentColor" />
+                    {pendingDraft
+                        ? 'Unapplied draft'
+                        : status?.dirty
+                          ? 'Unsaved changes'
+                          : 'No pending changes'}
+                </span>
+                <span className="notice" role="status">
+                    {notice}
+                </span>
+                <RefreshLogButton refresh={dataRefresh} />
+                <span className="connection">
+                    <span className={session ? 'online' : 'offline'} />
+                    {connection}
+                </span>
+            </footer>
+            {previewValid && <TableData table={preview.table.name} session={session} status={status}
+                openQuery={() => openTableQuery(preview.table)}
+                capabilities={capabilities} disabled={readonly} refresh={dataRefresh} closePreview={() => setPreview(undefined)} />}
+            {dialog && (
+                <Modal
+                    title={
+                        dialog === 'new'
+                            ? measureTableId
+                                ? 'New measure'
+                                : 'New object'
+                            : dialog === 'delete'
+                              ? `Delete ${objectLabel(removeTarget!.type).toLowerCase()}?`
+                              : dialog === 'reload'
+                                ? 'Reload model from disk?'
+                                : 'Overwrite external changes?'
+                    }
+                    close={closeDialog}
+                >
+                    {errorBanner}
+                    {dialog === 'new' ? (
+                        <CreateObject
+                            mode={mode}
+                            session={session}
+                            capabilities={capabilities}
+                            objects={model.objects}
+                            selected={selected}
+                            measureTableId={measureTableId}
+                            disabled={readonly}
+                            close={closeDialog}
+                            dirty={setCreateDirty}
+                            create={createObject}
+                        />
+                    ) : (
+                        <>
+                            <p>
+                                {dialog === 'delete'
+                                    ? `Remove ${removeTarget?.path} from this session? ${removeTarget?.type === 'Table' ? 'Its contents and attached relationships will also be removed. ' : removeTarget?.type === 'Column' || removeTarget?.type === 'CalculatedColumn' ? 'Attached relationships and hierarchy levels may also be removed. ' : ''}Undo is available until the session closes.`
+                                    : dialog === 'reload'
+                                      ? 'Reloading discards this session’s edits and undo history.'
+                                      : 'Saving the session overwrites changes made outside Tomix.'}
+                            </p>
+                            <div className="dialog-actions">
+                                <button autoFocus onClick={closeDialog} disabled={busy}>
+                                    Cancel
+                                </button>
+                                <button
+                                    className="danger"
+                                    disabled={readonly}
+                                    onClick={
+                                        dialog === 'delete'
+                                            ? deleteObject
+                                            : () =>
+                                                  void act(async () => {
+                                                      if (dialog === 'reload')
+                                                          await session!.call('session.reload', {
+                                                              discard: true,
+                                                          });
+                                                      else await persistModel(true);
+                                                      setDialog(null);
+                                                  })
+                                    }
+                                >
+                                    {dialog === 'delete'
+                                        ? `Delete ${objectLabel(removeTarget!.type).toLowerCase()}`
+                                        : dialog === 'reload'
+                                          ? 'Reload from disk'
+                                          : 'Overwrite and save'}
+                                </button>
+                            </div>
+                        </>
+                    )}
+                </Modal>
+            )}
+        </div>
+    );
+}
+
+createRoot(document.getElementById('root')!).render(<App />);

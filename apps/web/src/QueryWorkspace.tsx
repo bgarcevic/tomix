@@ -1,0 +1,278 @@
+import { Group, Panel, Separator } from 'react-resizable-panels';
+import type { PanelSettings } from './panelPreferences';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { AlignLeft, Copy, Database, FileCode2, FileDown, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
+import { Editor, QueryDocument } from './Editor';
+import { queryStatements, type QueryStatement } from './queryScript';
+import { copyQuery, saveQueryAs } from './queryFiles';
+import { QueryResults } from './QueryResults';
+import type { CompletedQuery, LiveSession, ModelObject, QueryGrid, QueryRun, Status } from './session';
+import type { Appearance } from './useAppearance';
+import './query-workspace.css';
+
+interface QueryTab {
+    id: number;
+    name: string;
+    document: QueryDocument;
+    text: string;
+    savedText: string;
+    running?: { current: number; total: number };
+    batch?: QueryRun[];
+    resultId?: number;
+    error?: string;
+    notice?: string;
+}
+
+function createTab(id: number, text: string, name = `Query ${id}`): QueryTab {
+    return { id, name, document: new QueryDocument(), text, savedText: text };
+}
+
+export function useQueryTabs() {
+    const [tabs, setTabs] = useState<QueryTab[]>(() => [createTab(1, 'EVALUATE\nROW("Result", 1)')]);
+    const [activeId, setActiveId] = useState(1);
+    const sequence = useRef(1);
+    const newTab = useRef<number | null>(null);
+    const requests = useRef(new Map<number, AbortController>());
+    const active = tabs.find(tab => tab.id === activeId)!;
+    const latestTabs = useRef(tabs);
+    latestTabs.current = tabs;
+
+    useEffect(() => () => {
+        for (const request of requests.current.values()) request.abort();
+        for (const tab of latestTabs.current) tab.document.dispose();
+    }, []);
+
+    function update(id: number, changes: Partial<QueryTab>) {
+        setTabs(previous => previous.map(tab => tab.id === id ? { ...tab, ...changes } : tab));
+    }
+
+    // Focus at mount so a delayed frame can't steal focus back from the explorer.
+    useLayoutEffect(() => {
+        if (newTab.current !== activeId) return;
+        newTab.current = null;
+        document.getElementById(`query-tab-${activeId}`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        active.document.focus();
+    }, [activeId, active.document]);
+
+    function add(text = '', name?: string) {
+        const tab = createTab(++sequence.current, text, name);
+        newTab.current = tab.id;
+        setTabs(previous => [...previous, tab]);
+        setActiveId(tab.id);
+        return tab;
+    }
+
+    function close(tab: QueryTab) {
+        if (requests.current.has(tab.id)) return;
+        if (tab.text !== tab.savedText && !window.confirm(`Discard your unsaved changes to “${tab.name}”?`)) return;
+        tab.document.dispose();
+        const index = tabs.findIndex(item => item.id === tab.id);
+        const remaining = tabs.filter(item => item.id !== tab.id);
+        if (!remaining.length) remaining.push(createTab(++sequence.current, ''));
+        if (activeId === tab.id) setActiveId(remaining[Math.min(index, remaining.length - 1)].id);
+        setTabs(remaining);
+    }
+
+    async function run(statements: QueryStatement[], session: LiveSession, workspace: Status['workspace'], guardWorkspace: boolean,
+        record: (completed: CompletedQuery, tabId: number) => QueryRun) {
+        const { id } = active;
+        if (requests.current.has(id) || !statements.length) return;
+        const request = new AbortController();
+        requests.current.set(id, request);
+        const total = statements.length;
+        const completed: QueryRun[] = [];
+        update(id, { error: undefined, notice: undefined });
+        try {
+            for (const { text } of statements) {
+                update(id, { running: { current: completed.length + 1, total } });
+                const result = await session.call<QueryGrid>('query.run', {
+                    query: text, maxRows: 1000, ...(guardWorkspace ? { expectedWorkspace: workspace ?? null } : {}),
+                }, { signal: request.signal });
+                completed.push(record({ client: 'you', query: text, result }, id));
+                // A batch can outlive the ten most recent entries in shared history.
+                update(id, { batch: [...completed], ...(completed.length === 1 ? { resultId: undefined } : {}) });
+            }
+        } catch (reason) {
+            const label = total > 1 ? `Query ${completed.length + 1} of ${total}` : 'Query';
+            update(id, request.signal.aborted ? { notice: label + ' canceled.' }
+                : { error: (total > 1 ? label + ' failed. ' : '') + errorMessage(reason) });
+        } finally {
+            requests.current.delete(id);
+            update(id, { running: undefined });
+        }
+    }
+
+    return {
+        active, tabs, select: setActiveId, add, close, update, run,
+        cancel: () => requests.current.get(activeId)?.abort(),
+        unsaved: tabs.some(tab => tab.text !== tab.savedText),
+    };
+}
+
+function errorMessage(reason: unknown) {
+    return reason instanceof Error ? reason.message : String(reason);
+}
+
+export function QueryWorkspace({ panelSettings, workspace, session, status, mode, objects, capabilities, runs, record, busy }: {
+    panelSettings: PanelSettings;
+    workspace: ReturnType<typeof useQueryTabs>;
+    session: LiveSession | null;
+    status?: Status;
+    mode: Appearance;
+    objects: ModelObject[];
+    capabilities: string[];
+    runs: QueryRun[];
+    record(completed: CompletedQuery, tabId: number): QueryRun;
+    busy: boolean;
+}) {
+    const { resultsOpen, resultsHeight } = panelSettings.panels;
+    const { active, tabs, select, update } = workspace;
+    const [hasSelection, setHasSelection] = useState(false);
+    const mac = navigator.platform.includes('Mac');
+    const remote = status?.canReload === false || !!status?.workspace;
+    const target = status?.dataTarget ?? status?.workspace;
+    const location = target ? `${target.server} / ${target.database}`
+        : remote ? [status?.model, status?.database].filter(Boolean).join(' / ') : undefined;
+    const connectionLabel = status?.workspace ? 'Workspace mirror' : remote ? 'Primary server' : 'Local model';
+    const statements = useMemo(() => queryStatements(active.text), [active.text]);
+    const canRun = !!session && remote && !status?.sourceUnavailable && capabilities.includes('query.run') &&
+        !busy && !active.running && statements.length > 0;
+    const canFormat = !!session && capabilities.includes('dax.format') && statements.some(s => !s.dmv);
+    const runLabel = hasSelection ? 'Run selection' : statements.length > 1 ? `Run all (${statements.length})` : 'Run';
+    const tabRuns = runs.filter(run => run.tabId == null || run.tabId === active.id);
+    const hint = !session || !status ? 'Waiting for the model session…'
+        : !remote ? 'Enable workspace mode or open a remote connection to run queries.'
+        : !capabilities.includes('query.run') ? 'This session host does not support DAX queries.' : undefined;
+
+    function run(wholeDocument = false) {
+        if (!canRun || !session) return;
+        const selection = wholeDocument ? undefined : active.document.selectedText();
+        const queries = selection == null ? statements : queryStatements(selection);
+        if (!queries.length) {
+            update(active.id, { notice: 'Select a query to run.', error: undefined });
+            return;
+        }
+        if (!resultsOpen) panelSettings.change({ resultsOpen: true });
+        void workspace.run(queries, session, status?.workspace, capabilities.includes('workspace.configure'), record);
+    }
+
+    useEffect(() => {
+        function keydown(event: globalThis.KeyboardEvent) {
+            if (event.defaultPrevented || event.isComposing || event.altKey || !(mac ? event.metaKey : event.ctrlKey) ||
+                document.querySelector('dialog[open]')) return;
+            const source = event.target instanceof Element ? event.target : null;
+            if (source?.closest('.monaco-editor, input, textarea, select, [contenteditable=true]')) return;
+            const key = event.key.toLowerCase();
+            if (key === 'enter') {
+                event.preventDefault();
+                if (!event.repeat) run(event.shiftKey);
+            } else if (key === 'z' || (key === 'y' && !event.shiftKey)) {
+                event.preventDefault();
+                if (key === 'y' || event.shiftKey) active.document.redo();
+                else active.document.undo();
+            }
+        }
+        window.addEventListener('keydown', keydown);
+        return () => window.removeEventListener('keydown', keydown);
+    });
+
+    function tabKeys(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+        const moves: Record<string, number> = {
+            ArrowRight: (index + 1) % tabs.length,
+            ArrowLeft: (index + tabs.length - 1) % tabs.length,
+            Home: 0, End: tabs.length - 1,
+        };
+        if (!Object.hasOwn(moves, event.key)) return;
+        event.preventDefault();
+        const nextId = tabs[moves[event.key]].id;
+        select(nextId);
+        document.getElementById(`query-tab-${nextId}`)?.focus();
+    }
+
+    async function fileAction(save: boolean) {
+        const { id, name, text } = active;
+        try {
+            if (save) {
+                if (await saveQueryAs(name, text)) update(id, { savedText: text, notice: 'Query saved.' });
+            } else {
+                await copyQuery(text);
+                update(id, { notice: 'Query copied.' });
+            }
+        } catch (reason) {
+            update(id, { error: errorMessage(reason) });
+        }
+    }
+
+    return <section className="query-workspace" aria-label="DAX query workspace">
+        <h1 className="query-sr-only">DAX query</h1>
+        <div className="query-tab-bar">
+            <div className="query-tabs" role="tablist" aria-label="Query tabs">
+                {tabs.map((tab, index) => <div key={tab.id} className={'query-tab' + (tab.id === active.id ? ' current' : '')}>
+                    <button id={`query-tab-${tab.id}`} type="button" role="tab" aria-label={tab.name}
+                        aria-selected={tab.id === active.id} aria-controls="query-editor-panel"
+                        tabIndex={tab.id === active.id ? 0 : -1} title={tab.name}
+                        onClick={() => select(tab.id)} onKeyDown={event => tabKeys(event, index)}>
+                        {tab.running ? <LoaderCircle size={14} /> : <FileCode2 size={14} />}
+                        <span>{tab.name}</span>
+                        {tab.text !== tab.savedText && <i className="pending-dot" title="Unsaved query" />}
+                    </button>
+                    <button className="close-query" type="button" aria-label={`Close ${tab.name}`}
+                        title={tab.running ? 'Cancel the query before closing' : 'Close tab'} disabled={!!tab.running}
+                        onClick={() => workspace.close(tab)}><X size={13} /></button>
+                </div>)}
+            </div>
+            <button type="button" className="new-query" aria-label="New query" title="New query"
+                onClick={() => workspace.add()}><Plus size={16} /></button>
+        </div>
+        <div role="tabpanel" className="query-panel" id="query-editor-panel" aria-labelledby={`query-tab-${active.id}`}>
+            <header className="query-header">
+                <div className="query-actions" role="toolbar" aria-label="Query actions">
+                    {active.running ? <button onClick={workspace.cancel} aria-label="Cancel query"><Square size={13} />Cancel query
+                        {active.running.total > 1 && <span role="status">{active.running.current} of {active.running.total}</span>}
+                    </button>
+                        : <button className="primary" disabled={!canRun} onClick={event => run(event.shiftKey)}
+                            aria-label={runLabel === 'Run' ? 'Run query' : runLabel}
+                            aria-keyshortcuts={mac ? 'Meta+Enter' : 'Control+Enter'}
+                            title={`Run selection or script (${mac ? '⌘' : 'Ctrl+'}Enter) · Run all (${mac ? '⇧⌘' : 'Ctrl+Shift+'}Enter) · Separate queries with ;`}>
+                            <Play size={14} />{runLabel}<kbd>{mac ? '⌘↵' : 'Ctrl+↵'}</kbd></button>}
+                    <button disabled={!active.text.trim()} onClick={() => void fileAction(true)}><FileDown size={15} />Save query as…</button>
+                    <button disabled={!active.text.trim()} onClick={() => void fileAction(false)}><Copy size={14} />Copy query</button>
+                    <button disabled={!canFormat} onClick={() => void active.document.format()}><AlignLeft size={15} />Format document</button>
+                    <button aria-pressed={resultsOpen} aria-label={resultsOpen ? 'Hide query results' : 'Show query results'}
+                        title={resultsOpen ? 'Hide query results' : 'Show query results'}
+                        onClick={() => panelSettings.change({ resultsOpen: !resultsOpen })}><PanelBottom size={15} />Results</button>
+                </div>
+                <div className="query-connection" role="group" aria-label="Query connection">
+                    <Database size={15} aria-hidden="true" />
+                    <div>
+                        <strong>{status ? connectionLabel : 'Connection'}</strong>
+                        {location && <span>{location}</span>}
+                        {hint && <span>{hint}</span>}
+                    </div>
+                </div>
+            </header>
+            <div className="query-panel-body">
+                {active.notice && <p className="query-feedback" role="status">{active.notice}</p>}
+                {active.error && <div role="alert" className="banner error">{active.error}</div>}
+                <Group orientation="vertical" defaultLayout={resultsOpen
+                    ? { dax: 100 - resultsHeight, results: resultsHeight } : { dax: 100 }}
+                    onLayoutChanged={(layout, meta) => {
+                        if (resultsOpen && meta.isUserInteraction) panelSettings.change({ resultsHeight: layout.results });
+                    }}>
+                    <Panel id="dax" className="query-editor-pane" minSize="20%">
+                        <Editor key={active.id} mode={mode} session={session} capabilities={capabilities} objects={objects}
+                            queryMode label="DAX query" document={active.document} value={active.text} onRun={run}
+                            onSelectionChange={setHasSelection}
+                            onChange={text => update(active.id, { text, notice: undefined })} />
+                    </Panel>
+                    {resultsOpen && <Separator className="panel-divider vertical" aria-label="Resize query results" />}
+                    {resultsOpen && <Panel id="results" className="query-results-container" minSize="15%">
+                        <QueryResults runs={tabRuns} batch={active.batch} selectedId={active.resultId}
+                            openQuery={query => workspace.add(query)}
+                            onSelect={resultId => update(active.id, { resultId })} running={!!active.running} />
+                    </Panel>}
+                </Group>
+            </div>
+        </div>
+    </section>;
+}

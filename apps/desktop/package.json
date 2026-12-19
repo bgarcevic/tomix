@@ -1,0 +1,23 @@
+{
+  "name": "tomix-desktop",
+  "productName": "Tomix",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop editor for tabular semantic models",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "package": "node package-desktop.mjs",
+    "dist": "node package-desktop.mjs --archive",
+    "prestart": "npm --prefix ../web run build && dotnet build ../../src/Tomix.Cli",
+    "test": "node --test editor.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.5.0",
+    "playwright-core": "1.65.1"
+  }
+}

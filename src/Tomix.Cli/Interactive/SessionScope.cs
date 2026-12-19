@@ -20,6 +20,10 @@ internal sealed class SessionScope(LiveSessionSource source)
 
     public ModelReference Model => Source.Session.Reference;
 
+    // A protocol save may pin the checked mirror for the duration of this client's request.
+    public ModelReference? ReviewedMirror { get; set; }
+    public bool ReviewedRemoteWorkspace { get; set; }
+
     /// <summary>Where a command module leases its model: the session when it has one, otherwise the providers.</summary>
     public static IModelSessionSource SourceFor(SessionScope? scope, IReadOnlyList<IModelProvider> providers)
         => scope is null ? new OneShotSessionSource(providers) : scope.Source;

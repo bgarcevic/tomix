@@ -40,6 +40,7 @@ public static class TomModelDeployer
 
             var status = existing is not null ? "updated" : "created";
             var script = BuildScript(sourceDatabase, existing, targetName, request, forExecution: true);
+            var localeWarning = LocaleWarning(sourceDatabase, existing);
             Execute(server, script);
 
             var deployName = existing?.Name ?? targetName;
@@ -55,7 +56,10 @@ public static class TomModelDeployer
 
             sw.Stop();
             return new ModelDeployResult(
-                request.Server, deployName, status, sw.ElapsedMilliseconds, validation, validationError);
+                request.Server, deployName, status, sw.ElapsedMilliseconds, validation, validationError)
+            {
+                LocaleWarning = localeWarning
+            };
         }
         finally
         {
@@ -89,6 +93,7 @@ public static class TomModelDeployer
                 + $"({existing.CompatibilityLevel} to {merged.CompatibilityLevel}). Deploy once without it to change the level.");
         }
 
+        var localeWarning = LocaleWarning(sourceDatabase, existing);
         server.BeginTransaction();
         var open = true;
         try
@@ -119,7 +124,10 @@ public static class TomModelDeployer
             sw.Stop();
             return new ModelDeployResult(
                 request.Server, existing.Name, rollBack ? ModelDeployResult.RolledBack : "updated",
-                sw.ElapsedMilliseconds, validation, validationError);
+                sw.ElapsedMilliseconds, validation, validationError)
+            {
+                LocaleWarning = rollBack ? null : localeWarning
+            };
         }
         catch when (open)
         {
@@ -158,8 +166,7 @@ public static class TomModelDeployer
         Database sourceDatabase, TabularDatabase existing, ModelDeployRequest request)
     {
         var options = request.EffectiveOptions;
-        var clone = sourceDatabase.Clone();
-        clone.Name = existing.Name;
+        var clone = CloneForDeployment(sourceDatabase, existing, existing.Name);
         var restricted = new SerializeOptions { IncludeRestrictedInformation = true };
 
         var node = TmslDeployScriptBuilder.BuildDatabaseNode(
@@ -231,7 +238,7 @@ public static class TomModelDeployer
     {
         var targetName = ResolveTargetName(sourceDatabase, request);
 
-        if (!request.EffectiveOptions.RequiresTargetRead)
+        if (request.CreateOnly || !request.EffectiveOptions.RequiresTargetRead)
             return BuildScript(sourceDatabase, existing: null, targetName, request, forExecution: false);
 
         var server = new TabularServer();
@@ -310,16 +317,11 @@ public static class TomModelDeployer
         var options = request.EffectiveOptions;
         var deployName = existing?.Name ?? targetName;
 
-        var clone = sourceDatabase.Clone();
-        clone.Name = deployName;
-
         var serializeOptions = new SerializeOptions
         {
             SplitMultilineStrings = true,
             IncludeRestrictedInformation = false
         };
-
-        var sourceJson = TabularJsonSerializer.SerializeDatabase(clone, serializeOptions);
 
         string? targetJson = null;
         ModelSnapshot? targetSnapshot = null;
@@ -334,8 +336,9 @@ public static class TomModelDeployer
             targetSnapshot = TomModelSummarizer.Snapshot(existing, deployName);
         }
 
+        var clone = CloneForDeployment(sourceDatabase, existing, deployName);
         var merged = TmslDeployScriptBuilder.BuildDatabaseNode(
-            sourceJson,
+            TabularJsonSerializer.SerializeDatabase(clone, serializeOptions),
             targetJson,
             deployName,
             existing?.ID,
@@ -367,21 +370,6 @@ public static class TomModelDeployer
         // rename. For new datasets, use the requested name.
         var deployName = existing?.Name ?? targetName;
 
-        var clone = sourceDatabase.Clone();
-        clone.Name = deployName;
-
-        // Restricted information mirrors the target side below: a direct deploy must carry the
-        // source's full connection strings (--deploy-connections shipping a credential-less
-        // data source breaks the target's connection), while script output must never hold
-        // credentials.
-        var sourceJson = TabularJsonSerializer.SerializeDatabase(
-            clone,
-            new SerializeOptions
-            {
-                SplitMultilineStrings = !forExecution,
-                IncludeRestrictedInformation = forExecution
-            });
-
         string? targetJson = null;
         if (existing is not null && options.RequiresTargetRead)
         {
@@ -396,13 +384,58 @@ public static class TomModelDeployer
                 new SerializeOptions { IncludeRestrictedInformation = forExecution });
         }
 
+        // A direct deploy carries the source connection strings; exported scripts omit credentials.
+        var clone = CloneForDeployment(sourceDatabase, existing, deployName);
+        var sourceJson = TabularJsonSerializer.SerializeDatabase(clone, new SerializeOptions
+        {
+            SplitMultilineStrings = !forExecution,
+            IncludeRestrictedInformation = forExecution
+        });
+
         return TmslDeployScriptBuilder.Build(
             sourceJson,
             targetJson,
             deployName,
             existing?.ID,
             options,
-            stripRoleMemberIds: IsCloudEndpoint(request.Server));
+            stripRoleMemberIds: IsCloudEndpoint(request.Server),
+            createOnly: request.CreateOnly);
+    }
+
+    private static TabularDatabase CloneForDeployment(Database source, TabularDatabase? existing, string deployName)
+    {
+        var clone = source.Clone();
+        clone.Name = deployName;
+        if (existing?.Model is { } targetModel)
+        {
+            // XMLA rejects a change to the model's culture or collation once the database has
+            // objects. TOM serializes an inherited value by omitting the property. Copy both
+            // values, including that default, while leaving sourceQueryCulture and translations
+            // on the source definition. Full replacement only needs these two target properties.
+            clone.Model.Culture = targetModel.Culture;
+            clone.Model.Collation = targetModel.Collation;
+        }
+        return clone;
+    }
+
+    internal static string? LocaleWarning(Database source, TabularDatabase? existing)
+    {
+        if (existing?.Model is not { } targetModel)
+            return null;
+
+        var retained = new List<string>(2);
+        Compare("culture", source.Model.Culture, targetModel.Culture);
+        Compare("collation", source.Model.Collation, targetModel.Collation);
+        return retained.Count == 0 ? null
+            : $"The existing database retained its {string.Join(" and ", retained)}.";
+
+        void Compare(string property, string? primary, string? target)
+        {
+            // An unstated setting may resolve to the same inherited value on the server.
+            if (!string.IsNullOrWhiteSpace(primary) && !string.IsNullOrWhiteSpace(target) &&
+                !string.Equals(primary, target, StringComparison.OrdinalIgnoreCase))
+                retained.Add($"{property} '{target}' (primary '{primary}')");
+        }
     }
 
     /// <summary>Power BI and Azure AS assign role-member IDs service-side; shipping stale IDs

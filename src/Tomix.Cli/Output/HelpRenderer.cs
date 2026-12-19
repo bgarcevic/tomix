@@ -160,6 +160,7 @@ internal sealed class SpectreHelpAction : SynchronousCommandLineAction
             "tx deploy ./model.tmdl",
             "tx deploy ./model.tmdl --yes",
             "tx deploy ./model.tmdl --profile prod",
+            "tx deploy --parameter Environment=sandbox",
             "tx deploy ./model.bim --skip-bpa",
             "tx deploy ./model.tmdl --bpa-fail-on warning",
         ],
@@ -173,6 +174,7 @@ internal sealed class SpectreHelpAction : SynchronousCommandLineAction
         ["save"] = [
             "tx save ./model.tmdl --serialization bim",
             "tx save --output-format json",
+            "tx save --clear-parameter Environment",
         ],
         ["auth"] = [
             "tx auth login",

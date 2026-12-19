@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Tomix.App.Format;
 using Tomix.Core.Models;
 
 namespace Tomix.Cli.Serve;
@@ -11,4 +12,6 @@ namespace Tomix.Cli.Serve;
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(ModelChangeBatch))]
 [JsonSerializable(typeof(SessionState))]
+[JsonSerializable(typeof(IReadOnlyList<ExpressionDiagnostic>))]
+[JsonSerializable(typeof(IReadOnlyList<string>))]
 internal sealed partial class ProtocolJsonContext : JsonSerializerContext;

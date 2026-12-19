@@ -12,6 +12,28 @@ namespace Tomix.Cli.Tests;
 [Collection(ConsoleStateCollection.Name)]
 public sealed class AuthLoginSecretIntakeTests
 {
+    [Fact]
+    public void AccountPickerRequiresInteractiveBrowserSignIn()
+    {
+        Assert.Empty(Parse("auth", "login", "--select-account").Errors);
+        Assert.Contains(Parse("auth", "login", "--select-account", "--device-code").Errors,
+            error => error.Message.Contains("--select-account requires interactive browser sign-in"));
+    }
+
+    [Fact]
+    public void StatusReportsRequiredSignInEvenBeforeRecordedExpiry()
+    {
+        var identity = new AuthIdentity("user@example.com", "tenant", AuthMethod.Interactive,
+            DateTimeOffset.UtcNow.AddHours(1), "OS keystore")
+        { RequiresInteraction = true };
+        var status = AuthCommand.FlatAuthStatus.FromResult(new(true, identity));
+
+        Assert.False(status.Authenticated);
+        Assert.False(status.Expired);
+        Assert.True(status.RequiresInteraction);
+        Assert.Equal(identity.Username, status.Account);
+    }
+
     [Theory]
     [InlineData("--password")]
     [InlineData("--certificate-password")]

@@ -7,6 +7,7 @@ using Tomix.Core.Authentication;
 using Tomix.Core.Bpa;
 using Tomix.Core.Diagnostics;
 using Tomix.Core.Models;
+using Tomix.Core.Properties;
 using Tomix.Core.Results;
 using Tomix.Core.Rules;
 
@@ -61,7 +62,8 @@ public sealed class DeployModelHandler
     /// </summary>
     public async Task<DeployOperation> OpenAsync(
         DeployModelRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool captureSource = false)
     {
         CliProfile? profile = null;
         if (request.Profile is not null)
@@ -78,6 +80,9 @@ public sealed class DeployModelHandler
         }
 
         var deployOptions = request.DeployOptions ?? ModelDeployOptions.Preserve;
+        if (deployOptions.MirrorParameters is not null && request.ParameterEdits is not null)
+            return DeployOperation.Failed(TomixResult<DeployModelResult>.Fail(
+                "TOMIX_DEPLOY_INVALID_FLAGS", "Choose either one-off parameter overrides or edits to remembered mirror settings.", exitCode: 2));
         if (deployOptions.DeployRoleMembers && !deployOptions.DeployRoles)
             return DeployOperation.Failed(TomixResult<DeployModelResult>.Fail(
                 "TOMIX_DEPLOY_INVALID_FLAGS",
@@ -124,6 +129,17 @@ public sealed class DeployModelHandler
                 exitCode: 2,
                 hint: "Specify a model path or use --recent."));
 
+        var connection = _resolveSession();
+        var (server, database) = ResolveTarget(request, profile, connection);
+        var mirror = request.Model.IsLocalPath && ModelReference.IsRemoteEndpoint(connection?.Workspace)
+            ? ActiveModelResolver.ResolveSyncTarget(connection, request.Model)
+            : null;
+        if (mirror is not null && (string.IsNullOrWhiteSpace(server)
+            || !MirrorParameterStore.SameTarget(mirror, new(server, string.IsNullOrWhiteSpace(database) ? mirror.Database : database))))
+            mirror = null;
+        if (request.ParameterEdits is not null && mirror is null)
+            return InvalidParameterTarget();
+
         var provider = _providers.ResolveSingleProvider(request.Model);
         if (provider is null)
             return DeployOperation.Failed(TomixResult<DeployModelResult>.Fail(
@@ -163,8 +179,6 @@ public sealed class DeployModelHandler
                     exitCode: 1));
             }
 
-            var (server, database) = ResolveTarget(request, profile, _resolveSession);
-
             if (string.IsNullOrWhiteSpace(server))
             {
                 await session.DisposeAsync();
@@ -177,6 +191,103 @@ public sealed class DeployModelHandler
 
             warnings = [.. warnings, .. AmbiguousServerWarning(server)];
 
+            ModelSnapshot? snapshot = null;
+            if (mirror is not null && string.IsNullOrWhiteSpace(database))
+            {
+                // An explicit server without -d uses the name (or ID) on the source database.
+                snapshot = await session.GetSnapshotAsync(cancellationToken);
+                var name = snapshot.Properties?.GetValueOrDefault(PropertyBagKeys.DatabaseName);
+                if (string.IsNullOrWhiteSpace(name))
+                    name = snapshot.Properties?.GetValueOrDefault(PropertyBagKeys.DatabaseId);
+                if (!MirrorParameterStore.SameTarget(mirror, new(server, name)))
+                {
+                    if (request.ParameterEdits is not null)
+                    {
+                        await session.DisposeAsync();
+                        return InvalidParameterTarget();
+                    }
+                    mirror = null;
+                }
+            }
+
+            Func<IDisposable>? beginMirrorDeployment = null;
+            Action? rememberParameters = null;
+            if (mirror is not null)
+            {
+                var store = _state.MirrorParameters;
+                MirrorParameterSettings settings;
+                try
+                {
+                    settings = store.Read(request.Model, mirror);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+                {
+                    await session.DisposeAsync();
+                    return DeployOperation.Failed(TomixResult<DeployModelResult>.Fail(
+                        "TOMIX_WORKSPACE_SETTINGS_FAILED", $"Could not read the mirror parameter settings. {ex.Message}",
+                        exitCode: 1, hint: "Check the mirror settings file and read access to the Tomix configuration directory."));
+                }
+                var values = settings.Values;
+                if (request.ParameterEdits is { } edits)
+                {
+                    snapshot ??= await session.GetSnapshotAsync(cancellationToken);
+                    try
+                    {
+                        values = edits.Apply(settings.Values, snapshot);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        await session.DisposeAsync();
+                        return DeployOperation.Failed(TomixResult<DeployModelResult>.Fail(
+                            "TOMIX_MIRROR_PARAMETER_INVALID", ex.Message, exitCode: 2));
+                    }
+                    if (edits.Clear.Count > 0)
+                    {
+                        var restored = edits.Clear.Intersect(MirrorParameterEdits.Parameters(snapshot).Select(parameter => parameter.Name));
+                        deployOptions = deployOptions with { RestoredMirrorParameters = restored.ToArray() };
+                    }
+                    rememberParameters = () => store.Write(request.Model, mirror, values);
+                }
+                // A direct deploy can supply a complete, temporary selection, including
+                // an empty selection. Otherwise the matching mirror supplies its defaults.
+                if (values.Count > 0 && deployOptions.MirrorParameters is null)
+                    deployOptions = deployOptions with { MirrorParameters = values };
+                // Preview and script need only the reviewed settings. At apply time serialize
+                // writes with desktop setup/sync, refusing a stale preview before sending XMLA.
+                beginMirrorDeployment = () =>
+                {
+                    var active = _resolveSession();
+                    if (!ModelReference.IsRemoteEndpoint(active?.Workspace) ||
+                        ActiveModelResolver.ResolveSyncTarget(active, request.Model) is not { } target ||
+                        !MirrorParameterStore.SameTarget(mirror, target))
+                        throw new InvalidOperationException("The selected workspace mirror changed. Review the deployment again.");
+                    return store.AcquireDeployment(request.Model, mirror, settings.Revision);
+                };
+            }
+
+            // Validate whichever values a desktop preview will advertise, including
+            // remembered defaults whose parameter might have changed type on disk.
+            if ((captureSource || request.DeployOptions?.MirrorParameters is not null)
+                && deployOptions.MirrorParameters is { } selected)
+            {
+                var values = new Dictionary<string, string>(selected, StringComparer.Ordinal);
+                if (values.Count > 0)
+                {
+                    snapshot ??= await session.GetSnapshotAsync(cancellationToken);
+                    try
+                    {
+                        MirrorParameterEdits.Validate(values, snapshot);
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        await session.DisposeAsync();
+                        return DeployOperation.Failed(TomixResult<DeployModelResult>.Fail(
+                            "TOMIX_MIRROR_PARAMETER_INVALID", ex.Message, exitCode: 2));
+                    }
+                }
+                deployOptions = deployOptions with { MirrorParameters = values };
+            }
+
             var deployRequest = new ModelDeployRequest(
                 server,
                 database,
@@ -185,7 +296,12 @@ public sealed class DeployModelHandler
                 deployOptions,
                 request.RollbackOnError);
 
-            return new DeployOperation(session, deployer, deployRequest, request, server, database, warnings);
+            // File providers load lazily. The desktop may release its live save lease after
+            // this method returns. If the gate never read the model, load it before that.
+            if (captureSource && (request.SkipBpa || !project.Enabled) && snapshot is null)
+                await session.GetSummaryAsync(cancellationToken);
+
+            return new DeployOperation(session, deployer, deployRequest, request, server, database, warnings, beginMirrorDeployment, rememberParameters);
         }
         catch
         {
@@ -354,8 +470,13 @@ public sealed class DeployModelHandler
             exitCode: 1);
     }
 
+    private static DeployOperation InvalidParameterTarget()
+        => DeployOperation.Failed(TomixResult<DeployModelResult>.Fail(
+            "TOMIX_MIRROR_PARAMETER_TARGET", "Parameter overrides require deploying the active local primary to its configured remote mirror.",
+            exitCode: 2, hint: "Connect a local model with a remote workspace mirror and deploy to that database."));
+
     private static (string? server, string? database) ResolveTarget(
-        DeployModelRequest request, CliProfile? profile, Func<CliConnectionState?> resolveSession)
+        DeployModelRequest request, CliProfile? profile, CliConnectionState? session)
     {
         if (!string.IsNullOrWhiteSpace(request.Server))
             return (request.Server, request.Database);
@@ -363,7 +484,6 @@ public sealed class DeployModelHandler
         if (profile is not null)
             return (profile.Server, profile.Database ?? request.Database);
 
-        var session = resolveSession();
         if (session is not null)
         {
             if (!string.IsNullOrWhiteSpace(session.Server))
@@ -373,7 +493,7 @@ public sealed class DeployModelHandler
             // matching refresh's primary-if-remote-else-secondary resolution.
             var mirror = ActiveModelResolver.ResolveSyncTarget(session);
             if (mirror is not null && mirror.IsRemote)
-                return (mirror.Value, mirror.Database ?? request.Database);
+                return (mirror.Value, request.Database ?? mirror.Database);
         }
 
         return (null, request.Database);

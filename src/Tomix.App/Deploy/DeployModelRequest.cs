@@ -1,3 +1,4 @@
+using Tomix.App.State;
 using Tomix.Core.Models;
 
 namespace Tomix.App.Deploy;
@@ -16,4 +17,5 @@ public sealed record DeployModelRequest(
     bool Preview = false,
     ModelDeployOptions? DeployOptions = null,
     string? BpaFailOn = null,
-    bool RollbackOnError = false);
+    bool RollbackOnError = false,
+    MirrorParameterEdits? ParameterEdits = null);

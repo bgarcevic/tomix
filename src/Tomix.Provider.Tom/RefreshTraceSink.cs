@@ -105,7 +105,15 @@ internal sealed class RefreshTraceSink : IDisposable
             var trace = _server.SessionTrace;
             _handler = OnEvent;
             trace.OnEvent += _handler;
-            trace.Start();
+            try
+            {
+                trace.Start();
+            }
+            catch
+            {
+                trace.OnEvent -= _handler;
+                throw;
+            }
         }
         catch (Exception ex)
         {
@@ -164,15 +172,23 @@ internal sealed class RefreshTraceSink : IDisposable
     /// describe, so <c>server.Execute</c> returns before the trace has caught up; summarizing
     /// straight away reported zeros. Returns immediately when no trace is attached.
     /// </summary>
-    public bool WaitForCommit(TimeSpan timeout)
+    public bool WaitForCommit(TimeSpan timeout, CancellationToken cancellationToken = default)
     {
         if (_handler is null)
             return false;
-        if (!_committed.Wait(timeout))
+        try
+        {
+            if (!_committed.Wait(timeout, cancellationToken))
+                return false;
+            // The commit's second phase and any stragglers ride in the same or the next batch.
+            cancellationToken.WaitHandle.WaitOne(CommitSettle);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Execute already succeeded. Return the measurements received so far.
             return false;
-        // The commit's second phase and any stragglers ride in the same or the next batch.
-        Thread.Sleep(CommitSettle);
-        return true;
+        }
     }
 
     private static readonly TimeSpan CommitSettle = TimeSpan.FromMilliseconds(250);
@@ -454,7 +470,9 @@ internal sealed class RefreshTraceSink : IDisposable
     {
         if (!string.IsNullOrEmpty(e.ObjectPath))
         {
-            var fromPath = ResolvePath(e.ObjectPath);
+            var childName = e.ObjectType is ObjectTypePartition or ObjectTypeCalculatedColumn or
+                ObjectTypeAttributeHierarchy or ObjectTypeUserHierarchy ? e.ObjectName : null;
+            var fromPath = ResolvePath(e.ObjectPath, childName);
             if (fromPath.Table is not null)
                 return fromPath;
         }
@@ -467,7 +485,7 @@ internal sealed class RefreshTraceSink : IDisposable
     /// Splits <c>&lt;db&gt;.Model.&lt;Table&gt;[.&lt;Child&gt;]</c> against the known tables. Table
     /// names may contain dots, so it matches a known name rather than splitting on the dot.
     /// </summary>
-    internal (string? Table, string? Child) ResolvePath(string objectPath)
+    internal (string? Table, string? Child) ResolvePath(string objectPath, string? childName = null)
     {
         const string marker = ".Model.";
         var at = objectPath.IndexOf(marker, StringComparison.Ordinal);
@@ -475,6 +493,14 @@ internal sealed class RefreshTraceSink : IDisposable
             return (null, null);
 
         var rest = objectPath[(at + marker.Length)..];
+        if (_knownTables.Count == 0 && !string.IsNullOrEmpty(childName))
+        {
+            // Both a table and its partition can contain dots. The typed child's exact name
+            // identifies the table boundary even when the editor has renamed the saved table.
+            var suffix = "." + childName;
+            if (rest.Length > suffix.Length && rest.EndsWith(suffix, StringComparison.Ordinal))
+                return (rest[..^suffix.Length], childName);
+        }
         foreach (var known in _knownTables)
         {
             if (string.Equals(rest, known, StringComparison.Ordinal))
@@ -569,17 +595,22 @@ internal sealed class RefreshTraceSink : IDisposable
 
     public void Dispose()
     {
-        _committed.Dispose();
-        if (_handler is null || _server is null) return;
         try
         {
-            var trace = _server.SessionTrace;
-            if (trace.IsStarted) trace.Stop();
-            trace.OnEvent -= _handler;
+            if (_handler is not null && _server is not null)
+            {
+                var trace = _server.SessionTrace;
+                trace.OnEvent -= _handler;
+                if (trace.IsStarted) trace.Stop();
+            }
         }
         catch
         {
             // Best-effort cleanup.
+        }
+        finally
+        {
+            _committed.Dispose();
         }
     }
 

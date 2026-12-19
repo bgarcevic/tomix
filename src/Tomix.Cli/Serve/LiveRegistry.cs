@@ -13,7 +13,8 @@ namespace Tomix.Cli.Serve;
 /// <param name="Port">Its port on <c>127.0.0.1</c>.</param>
 /// <param name="Token">The session token every request must carry.</param>
 /// <param name="StartedAt">When it started, UTC.</param>
-internal sealed record LiveEntry(string Model, int ProcessId, int Port, string Token, DateTimeOffset StartedAt)
+/// <param name="Database">The requested catalog for a server-backed model.</param>
+internal sealed record LiveEntry(string Model, int ProcessId, int Port, string Token, DateTimeOffset StartedAt, string? Database = null)
 {
     public Uri BaseUrl => new($"http://127.0.0.1:{Port}/");
 }
@@ -34,7 +35,7 @@ internal sealed class LiveRegistry(string directory, Func<int, bool>? isRunning 
     public IDisposable Register(LiveEntry entry)
     {
         CreateDirectory();
-        var path = PathFor(entry.Model);
+        var path = PathFor(entry.Model, entry.Database);
         var json = new JsonObject
         {
             ["model"] = entry.Model,
@@ -44,6 +45,8 @@ internal sealed class LiveRegistry(string directory, Func<int, bool>? isRunning 
             ["token"] = entry.Token,
             ["startedAt"] = entry.StartedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture)
         };
+        if (entry.Database is not null)
+            json["database"] = entry.Database;
         AtomicFile.WriteAllText(path, json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -51,13 +54,13 @@ internal sealed class LiveRegistry(string directory, Func<int, bool>? isRunning 
     }
 
     /// <summary>The live session that has <paramref name="model"/> open, if its process is still running.</summary>
-    public LiveEntry? Find(string model)
+    public LiveEntry? Find(string model, string? database = null)
     {
-        var path = PathFor(model);
+        var path = PathFor(model, database);
         var entry = Read(path);
         if (entry is null)
             return null;
-        if (_isRunning(entry.ProcessId) && SameModel(entry.Model, model))
+        if (_isRunning(entry.ProcessId) && Key(entry.Model, entry.Database) == Key(model, database))
             return entry;
 
         TryDelete(path);
@@ -88,9 +91,9 @@ internal sealed class LiveRegistry(string directory, Func<int, bool>? isRunning 
     /// The registry file for <paramref name="model"/>: <c>&lt;leaf&gt;-&lt;hash&gt;.json</c>. The
     /// leaf keeps the folder readable; the hash of the normalised model keeps two models apart.
     /// </summary>
-    internal string PathFor(string model)
+    internal string PathFor(string model, string? database = null)
     {
-        var key = Key(model);
+        var key = Key(model, database);
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..12];
         var leaf = new StringBuilder();
         foreach (var character in Path.GetFileName(Path.TrimEndingDirectorySeparator(model)).ToLowerInvariant())
@@ -99,8 +102,10 @@ internal sealed class LiveRegistry(string directory, Func<int, bool>? isRunning 
     }
 
     /// <summary>A local path made absolute and, on Windows, case-folded; anything else as given.</summary>
-    private static string Key(string model)
+    private static string Key(string model, string? database)
     {
+        if (database is not null)
+            return model.TrimEnd('/').ToUpperInvariant() + "\0" + database.ToUpperInvariant();
         if (model.Contains("://", StringComparison.Ordinal))
             return model;
         string full;
@@ -116,8 +121,6 @@ internal sealed class LiveRegistry(string directory, Func<int, bool>? isRunning 
         return OperatingSystem.IsWindows() ? full.ToUpperInvariant() : full;
     }
 
-    private static bool SameModel(string registered, string model) => Key(registered) == Key(model);
-
     private static LiveEntry? Read(string path)
     {
         try
@@ -129,7 +132,8 @@ internal sealed class LiveRegistry(string directory, Func<int, bool>? isRunning 
                 (int?)json["pid"] ?? 0,
                 (int?)json["port"] ?? 0,
                 (string?)json["token"] ?? "",
-                DateTimeOffset.TryParse((string?)json["startedAt"], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var started) ? started : default);
+                DateTimeOffset.TryParse((string?)json["startedAt"], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var started) ? started : default,
+                (string?)json["database"]);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
         {

@@ -9,9 +9,10 @@ Core (Kestrel), as decided in #356.
   tools that poll, `GET /` for the page.
 - Refuse every request without the session token, with a `Host` other than this server, or with
   an `Origin` other than its own (`TOMIX_UI_*` answers).
-- Serve the page at `/` (`Page/index.html`, an embedded resource): a small companion view until
-  the built web app (`apps/web`, #361) replaces it. It runs under a per-response CSP nonce, sends
-  no referrer (its URL carries the token) and is a plain protocol client of `/ws`.
+- Serve the built editor under `/desktop/<token>/` when `UiHostOptions.WebRoot` supplies its assets.
+  The token-bearing directory keeps worker, module and font requests authenticated. The desktop
+  launcher supplies `TOMIX_DESKTOP_WEB_ROOT`. The CLI also checks `desktop-web` beside its binary.
+  Without a bundle, `/` serves the embedded companion in `Page/index.html` under a CSP nonce.
 
 ## Cross-folder dependencies
 

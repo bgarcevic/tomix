@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Tomix — Workspace</title>
+  <link rel="stylesheet" href="welcome.css">
+  <script src="actions.cjs" defer></script>
+</head>
+<body>
+  <header>
+    <img src="../icons/tomix.svg#badge" width="25" height="25" alt="Tomix"><strong aria-hidden="true">tomix</strong><span class="divider"></span><span>Workspace</span>
+    <button id="appearance" type="button" aria-label="Change appearance">
+      <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/></svg>
+      <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+    </button>
+  </header>
+  <main>
+    <div class="workspace-icon" aria-hidden="true">
+      <svg viewBox="0 0 32 32"><rect x="3" y="6" width="17" height="19" rx="3"/><path d="M4 12h15M10 12v12"/><rect x="19" y="18" width="10" height="9" rx="2"/><path d="M20 22h8"/></svg>
+    </div>
+    <section id="home">
+      <h1>Model workspace</h1>
+      <p class="intro">Open a semantic model to edit its objects, trace dependencies, or run DAX.</p>
+      <div class="options">
+        <button id="open-local"><span class="tile-icon"><svg viewBox="0 0 24 24"><path d="M3 8V5a1 1 0 0 1 1-1h5l2 3h8a2 2 0 0 1 2 2v1"/><path d="M3 9h18l-2 10H5z"/></svg></span><strong>Local model</strong><span class="description">Open a semantic model from your computer.</span><span class="action">Browse <span aria-hidden="true">→</span></span></button>
+        <button data-panel="remote"><span class="tile-icon"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 6v11c0 4 16 4 16 0V6M4 11c0 4 16 4 16 0"/></svg></span><strong>Live connection</strong><span class="description">Connect to a Fabric workspace, an XMLA server, or Power BI Desktop.</span><span class="action">Connect <span aria-hidden="true">→</span></span></button>
+      </div>
+    </section>
+    <section id="remote" class="flow" hidden>
+      <button class="back" data-back>Back</button>
+      <h1>Live connection</h1>
+      <div class="desktop-sessions">
+        <div class="desktop-session-heading">
+          <label for="desktop-session">Local Power BI Desktop session</label>
+          <button type="button" id="desktop-refresh" hidden>Refresh sessions</button>
+        </div>
+        <div class="field-action" id="desktop-choice" hidden>
+          <select id="desktop-session"></select>
+          <button type="button" id="desktop-open">Open session</button>
+        </div>
+        <p id="desktop-status" role="status"></p>
+      </div>
+      <form id="connect-form">
+        <div class="account-row" role="group" aria-labelledby="account-label">
+          <div class="account-info"><strong id="account-label">Microsoft account</strong><p id="auth-status" role="status">Checking Microsoft account…</p></div>
+          <div class="account-actions">
+            <button type="button" id="auth-retry" hidden>Retry</button>
+            <button type="button" id="login" hidden>Sign in with Microsoft</button>
+            <button type="button" id="switch-account" hidden>Switch account</button>
+          </div>
+        </div>
+        <label for="server">Workspace or server</label>
+        <div class="field-action">
+          <input id="server" required autocomplete="off" placeholder="Fabric workspace name or XMLA endpoint">
+          <button type="button" id="browse-workspaces" aria-expanded="false" aria-controls="picker">Browse workspaces</button>
+        </div>
+        <label for="database">Semantic model</label>
+        <div class="field-action">
+          <input id="database" required autocomplete="off" placeholder="Model or database name">
+          <button type="button" id="browse-models" aria-expanded="false" aria-controls="picker" disabled>Browse models</button>
+        </div>
+        <section class="picker" id="picker" aria-label="Connection browser" hidden>
+          <div class="field-action">
+            <input id="picker-filter" type="search" autocomplete="off" aria-label="Filter results">
+            <button type="button" id="picker-close" aria-label="Close picker">Close</button>
+          </div>
+          <p id="picker-status" role="status"></p>
+          <p id="picker-error" role="alert" hidden></p>
+          <ul id="picker-results"></ul>
+        </section>
+        <div class="choice"><input type="checkbox" id="workspace"><label for="workspace">Use a local workspace copy</label></div>
+        <p id="workspace-hint" hidden>Choose a new folder for the TMDL copy. This sets the active Tomix connection. Saving the copy also syncs changes to the remote model.</p>
+        <div class="actions"><button class="primary" type="submit" id="connect">Connect</button></div>
+      </form>
+    </section>
+    <p id="error" role="alert" hidden></p>
+  </main>
+  <footer><span class="indicator"></span><span id="state" role="status">No model open</span></footer>
+</body>
+</html>

@@ -29,7 +29,6 @@ public static class TomModelSummarizer
     private const string PropSecurityFilteringBehavior = PropertyBagKeys.SecurityFilteringBehavior;
     private const string PropRelyOnReferentialIntegrity = PropertyBagKeys.RelyOnReferentialIntegrity;
     private const string PropJoinOnDateBehavior = PropertyBagKeys.JoinOnDateBehavior;
-    private const string PropPartitionSourceType = "PartitionSourceType";
     private const string PropPartitionMode = "PartitionMode";
     private const string PropPartitionDataView = "DataView";
     private const string PropPartitionQueryGroup = "QueryGroup";
@@ -56,7 +55,6 @@ public static class TomModelSummarizer
     private const string PropRefreshPolicy = "RefreshPolicy";
     private const string PropDataSourceName = "DataSourceName";
     private const string PropDataSourceType = "DataSourceType";
-    private const string PropDefaultPowerBIDataSourceVersion = "DefaultPowerBIDataSourceVersion";
 
     public static ModelSummary Summarize(Database database, string name)
     {
@@ -101,7 +99,10 @@ public static class TomModelSummarizer
 
         var modelProps = new Dictionary<string, string>
         {
-            [PropDefaultPowerBIDataSourceVersion] = model.DefaultPowerBIDataSourceVersion.ToString(),
+            [PropertyBagKeys.DatabaseName] = database.Name ?? "",
+            [PropertyBagKeys.DatabaseId] = database.ID ?? "",
+            [PropertyBagKeys.CompatibilityMode] = database.CompatibilityMode.ToString(),
+            [PropertyBagKeys.DefaultPowerBIDataSourceVersion] = model.DefaultPowerBIDataSourceVersion.ToString(),
             [PropertyBagKeys.CompatibilityLevel] = database.CompatibilityLevel.ToString(),
             [PropertyBagKeys.Culture] = model.Culture ?? "",
             [PropertyBagKeys.Collation] = model.Collation ?? "",
@@ -118,7 +119,10 @@ public static class TomModelSummarizer
         AddAnnotations(modelProps, model.Annotations);
         AddTranslations(modelProps, model, model);
 
-        return new ModelSnapshot(name, database.CompatibilityLevel, objects, modelProps, model.Description);
+        return new ModelSnapshot(name, database.CompatibilityLevel, objects, modelProps, model.Description)
+        {
+            RootId = ids?.GetOrAdd(model)
+        };
     }
 
     private static ModelObject BuildTable(
@@ -391,7 +395,7 @@ public static class TomModelSummarizer
         var (dataSourceName, dataSourceType) = PartitionDataSource(partition);
         var props = new Dictionary<string, string>
         {
-            [PropPartitionSourceType] = partition.SourceType.ToString(),
+            [PropertyBagKeys.PartitionSourceType] = partition.SourceType.ToString(),
             [PropPartitionMode] = partition.Mode.ToString(),
             [PropPartitionDataView] = partition.DataView.ToString(),
             [PropPartitionQueryGroup] = partition.QueryGroup?.Name ?? "",

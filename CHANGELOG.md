@@ -10,6 +10,27 @@ and the API surface that major versions protect.
 
 ## [Unreleased]
 
+### Added
+
+- Desktop release archives for macOS, Windows, and Linux on x64 and Arm64.
+  Each download includes the editor and the .NET backend.
+- **Model → Deploy…** can deploy a saved local model directly to a chosen server
+  and database. Users can preview changes and override individual Power Query
+  parameter values for that deployment without enabling workspace mode.
+- The desktop **Live connection** screen shows the current Microsoft account.
+  Choose **Switch account**, or run `tx auth login --select-account`, to choose
+  the account Tomix uses for subsequent connections.
+- The desktop **Refresh log** shows elapsed time, rows and processing activity for
+  table and model refreshes on a primary server or workspace mirror. Use **Cancel refresh**
+  to request cancellation and see the server's final outcome.
+- **Model → Properties** is available in the explorer and toolbar. It exposes
+  database and model settings, including a dropdown for compatibility level.
+- Workspace mirrors can use their own Power Query parameter values on deployment
+  and sync while the saved primary keeps its original values. Set or clear
+  individual overrides with the repeatable `--parameter Name=Value` and
+  `--clear-parameter Name` options on `tx deploy` and `tx save`. The desktop
+  and CLI share the remembered values for each mirror.
+
 ## [0.16.0] - 2026-12-16
 
 ### Added

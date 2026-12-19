@@ -96,7 +96,17 @@ public sealed class ActiveModelResolver
     /// primary, so it must never be deployed over the session's workspace mirror.
     /// </summary>
     public ModelReference? ResolveSyncTarget(ModelReference effectiveModel)
-        => ResolveSyncTarget(_loadSession(), effectiveModel);
+        => ResolveSyncTarget(effectiveModel, out _);
+
+    /// <summary>A local workspace for a remote primary also syncs to a server, but that server
+    /// owns the primary values. Only an explicitly remote workspace receives overrides.</summary>
+    public ModelReference? ResolveSyncTarget(ModelReference effectiveModel, out bool remoteWorkspace)
+    {
+        var connection = _loadSession();
+        var target = ResolveSyncTarget(connection, effectiveModel);
+        remoteWorkspace = target is not null && ModelReference.IsRemoteEndpoint(connection?.Workspace);
+        return target;
+    }
 
     /// <summary>
     /// Model-aware overload of <see cref="ResolveSyncTarget(CliConnectionState?)"/> for callers
@@ -151,11 +161,35 @@ public sealed class ActiveModelResolver
     {
         try
         {
-            return string.Equals(CanonicalPath(a), CanonicalPath(b), StringComparison.OrdinalIgnoreCase);
+            var left = CanonicalPath(a);
+            var right = CanonicalPath(b);
+            if (left == right)
+                return true;
+            if (!left.Equals(right, StringComparison.OrdinalIgnoreCase) || !Path.Exists(left) || !Path.Exists(right))
+                return false;
+
+            // Case sensitivity varies by volume and even by directory. For case-only differences
+            // confirm each spelling resolves to the same entry before allowing a mirror operation.
+            while (Path.GetDirectoryName(left) is { } parent && Path.GetDirectoryName(right) is { } otherParent)
+            {
+                var name = Path.GetFileName(left);
+                if (name != Path.GetFileName(right))
+                {
+                    var matchingEntries = Directory.EnumerateFileSystemEntries(parent)
+                        .Where(entry => string.Equals(Path.GetFileName(entry), name, StringComparison.OrdinalIgnoreCase));
+                    if (matchingEntries.Take(2).Count() != 1)
+                        return false;
+                }
+
+                left = parent;
+                right = otherParent;
+            }
+
+            return true;
         }
-        catch (Exception ex) when (ex is ArgumentException or PathTooLongException or NotSupportedException)
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException)
         {
-            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+            return a == b;
         }
     }
 
@@ -165,7 +199,7 @@ public sealed class ActiveModelResolver
     /// still compare equal, otherwise an in-place save through the alias would silently skip
     /// the workspace sync. Components that do not exist or cannot be inspected stay textual.
     /// </summary>
-    private static string CanonicalPath(string path)
+    internal static string CanonicalPath(string path, bool resolveSpelling = false)
     {
         var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
@@ -182,9 +216,22 @@ public sealed class ActiveModelResolver
             var resolvedAny = false;
             foreach (var segment in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
             {
+                var parent = current;
                 current = Path.Combine(current, segment);
                 try
                 {
+                    // A storage key needs the file system's spelling, including on case-insensitive
+                    // macOS volumes. On case-sensitive volumes retain distinct existing entries.
+                    if (resolveSpelling && Path.Exists(current))
+                    {
+                        var matches = Directory.EnumerateFileSystemEntries(parent, segment, new EnumerationOptions
+                        {
+                            MatchCasing = MatchCasing.CaseInsensitive,
+                            AttributesToSkip = 0
+                        }).Where(p => Path.GetFileName(p).Equals(segment, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                        if (matches.Length == 1)
+                            current = matches[0];
+                    }
                     FileSystemInfo info = Directory.Exists(current)
                         ? new DirectoryInfo(current)
                         : new FileInfo(current);

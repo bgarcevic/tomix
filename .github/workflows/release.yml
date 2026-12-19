@@ -4,8 +4,8 @@ name: release
 #   tag push / dispatch on a tag  -> stable or prerelease: GitHub Release + NuGet
 #   push to main                  -> preview: NuGet prerelease only
 #   dispatch on a branch          -> dry run: build and verify, publish nothing
-# Every path builds all archives and runs them on native runners (verify)
-# before anything is published, since nuget.org versions are immutable.
+# Tags and manual runs also package and run the Electron desktop editor
+# on all six native runners. A branch dispatch leaves downloadable Actions artifacts.
 # release-pr.yml dispatches this workflow on the tags it creates, because a
 # tag pushed with GITHUB_TOKEN does not fire the tag trigger.
 on:
@@ -278,7 +278,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        include: &native-platforms
           - { os: ubuntu-latest, rid: linux-x64 }
           - { os: ubuntu-24.04-arm, rid: linux-arm64 }
           - { os: macos-15-intel, rid: osx-x64 }
@@ -320,6 +320,71 @@ jobs:
           "${tx}" doctor
           "${tx}" ls ../samples/basic-tmdl --output-format json > /dev/null
 
+  desktop:
+    name: desktop ${{ matrix.rid }}
+    needs: [plan, pack]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 45
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *native-platforms
+    env:
+      RID: ${{ matrix.rid }}
+      VERSION: ${{ needs.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          architecture: ${{ endsWith(matrix.rid, '-arm64') && 'arm64' || 'x64' }}
+          cache: npm
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/web/package-lock.json
+      - name: Install editor dependencies
+        shell: bash
+        run: |
+          npm ci --prefix apps/web
+          npm ci --prefix apps/desktop
+      - name: Build native desktop archive
+        shell: bash
+        run: npm run dist --prefix apps/desktop -- --version "$VERSION"
+      - name: Extract and run the shipped editor
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="apps/desktop/out/tomix-desktop-${RID}"
+          target=artifacts/desktop-smoke
+          mkdir -p "$target"
+          case "$RUNNER_OS" in
+            macOS)
+              ditto -x -k "$archive.zip" "$target"
+              node apps/desktop/smoke-package.mjs "$target/Tomix.app/Contents/MacOS/Tomix" "$VERSION"
+              ;;
+            Windows)
+              ARCHIVE="$archive.zip" TARGET="$target" pwsh -NoProfile -Command 'Expand-Archive -LiteralPath $env:ARCHIVE -DestinationPath $env:TARGET'
+              node apps/desktop/smoke-package.mjs "$target/Tomix/Tomix.exe" "$VERSION"
+              ;;
+            Linux)
+              tar -xzf "$archive.tar.gz" -C "$target"
+              xvfb-run -a node apps/desktop/smoke-package.mjs "$target/Tomix/Tomix" "$VERSION"
+              ;;
+          esac
+      - name: Upload desktop archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: tomix-desktop-${{ matrix.rid }}
+          path: apps/desktop/out/tomix-desktop-${{ matrix.rid }}.${{ runner.os == 'Linux' && 'tar.gz' || 'zip' }}
+          if-no-files-found: error
+          compression-level: 0
+
   # A new major version waits for a maintainer to approve this deployment.
   # The major-release environment must have required reviewers: an
   # environment without protection rules approves itself.
@@ -335,8 +400,8 @@ jobs:
 
   release:
     name: publish release
-    needs: [plan, test, verify, pack, approve-major]
-    timeout-minutes: 10
+    needs: [plan, test, verify, desktop, pack, approve-major]
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     # approve-major is skipped for non-major releases; always() lets this job
     # run past that skip, so every other gate is checked explicitly.
@@ -346,6 +411,7 @@ jobs:
       needs.test.result == 'success' &&
       needs.verify.result == 'success' &&
       needs.pack.result == 'success' &&
+      (needs.plan.outputs.kind == 'preview' || needs.desktop.result == 'success') &&
       (needs.approve-major.result == 'success' || needs.approve-major.result == 'skipped')
     # Required by the nuget.org Trusted Publishing policy, which is registered
     # with Environment: prod. The environment name is a claim in the OIDC token,
@@ -374,10 +440,25 @@ jobs:
           pattern: tx-*
           merge-multiple: true
 
+      - name: Download verified desktop archives
+        if: needs.plan.outputs.kind != 'preview'
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts/packages
+          pattern: tomix-desktop-*
+          merge-multiple: true
+
       - name: Generate checksums
         if: needs.plan.outputs.kind != 'preview'
         working-directory: artifacts/packages
-        run: sha256sum tx-*.zip tx-*.tar.gz > checksums.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A missing archive must fail before any asset reaches the release.
+          for arch in x64 arm64; do
+            sha256sum "tx-win-$arch.zip" "tx-osx-$arch.tar.gz" "tx-linux-$arch.tar.gz" \
+              "tomix-desktop-win-$arch.zip" "tomix-desktop-osx-$arch.zip" "tomix-desktop-linux-$arch.tar.gz"
+          done > checksums.txt
 
       # Without this the release body is GitHub's generated commit log, which for
       # a first release compares against the start of history and lists every PR
@@ -403,20 +484,36 @@ jobs:
             exit 1
           fi
 
-      - name: Create GitHub Release
+      - name: Publish verified archives
         if: needs.plan.outputs.kind != 'preview'
-        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
-        with:
-          files: |
-            artifacts/packages/tx-*.zip
-            artifacts/packages/tx-*.tar.gz
-            artifacts/packages/checksums.txt
-          body_path: release-notes.md
-          generate_release_notes: true
-          draft: false
-          # Hyphenated tags (v0.1.0-rc.1) are prereleases: excluded from
-          # /releases/latest, so install.sh and `tx update` never see them.
-          prerelease: ${{ contains(github.ref_name, '-') }}
+        working-directory: artifacts/packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.plan.outputs.kind == 'prerelease' }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          files=(tx-*.zip tx-*.tar.gz tomix-desktop-*.zip tomix-desktop-*.tar.gz checksums.txt)
+          if existing=$(gh release view "$tag" --json isDraft,assets); then
+            if jq -e '.isDraft' <<< "$existing" >/dev/null; then
+              # Resume an interrupted upload while the release is still private.
+              gh release upload "$tag" "${files[@]}" --clobber
+              gh release edit "$tag" --draft=false --prerelease="$PRERELEASE"
+            else
+              # A retry after NuGet failure can reuse the complete public release.
+              for file in "${files[@]}"; do
+                jq -e --arg name "$file" 'any(.assets[]; .name == $name and .size > 0)' <<< "$existing" >/dev/null || {
+                  echo "::error::The published release is missing $file."
+                  exit 1
+                }
+              done
+            fi
+          else
+            # With files, gh uploads to a draft before publishing, also for prereleases.
+            gh release create "$tag" "${files[@]}" --verify-tag --title "$tag" \
+              --generate-notes --notes-file ../../release-notes.md --prerelease="$PRERELEASE"
+          fi
 
       # NuGet publishing runs after the GitHub Release so a nuget.org outage can
       # never block the binary channel. Trusted Publishing (OIDC) replaces a

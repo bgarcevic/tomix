@@ -128,6 +128,7 @@ internal sealed class DeployCommand : ICommandModule
             deployRoleMembersOption,
             deployFullOption
         };
+        var parameterOptions = MirrorParameterOptions.AddTo(command);
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -246,7 +247,8 @@ internal sealed class DeployCommand : ICommandModule
                         Preview: previewFirst,
                         deployOptions,
                         parseResult.GetValue(bpaFailOnOption),
-                        parseResult.GetValue(rollbackOnErrorOption)),
+                        parseResult.GetValue(rollbackOnErrorOption),
+                        parameterOptions.Read(parseResult)),
                     cancellationToken),
                 suppress: suppressSpinner);
 

@@ -16,11 +16,14 @@ public sealed class CliStateStore
     public CliStateStore(string configDirectory, string? currentSessionId = null, string? workingDirectory = null)
     {
         _configDirectory = configDirectory;
+        MirrorParameters = new MirrorParameterStore(configDirectory);
 
         // Resolved once: a store must keep addressing the same session file even if the process
         // working directory changes mid-command.
         _session = new Lazy<(string, string?)>(() => ResolveSession(currentSessionId, workingDirectory));
     }
+
+    public MirrorParameterStore MirrorParameters { get; }
 
     public const int MaxRecentConnections = 20;
 

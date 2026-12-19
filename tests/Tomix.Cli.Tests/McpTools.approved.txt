@@ -262,6 +262,34 @@
     }
   },
   {
+    "name": "query_run",
+    "description": "Run a DAX or DMV query on the saved server model or workspace mirror. Connected desktop editors can see the query and its results.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "The DAX or DMV query to execute, for example EVALUATE ROW(\"value\", 1)"
+        },
+        "maxRows": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1000,
+          "description": "Maximum rows to return"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "query"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "bpa_run",
     "description": "Run the Best Practice Analyzer rules on the model and list the violations.",
     "inputSchema": {

@@ -13,6 +13,45 @@ namespace Tomix.Provider.Tom.Tests;
 /// </summary>
 public sealed class TomModelRootPropertyTests
 {
+    [Theory]
+    [InlineData(true, 1601, true, false, false)]
+    [InlineData(true, 1604, true, false, true)]
+    [InlineData(false, 1400, true, false, false)]
+    [InlineData(false, 1600, true, true, false)]
+    [InlineData(false, 1600, false, false, false)]
+    public void ChoicesRespectModelModeAndCompatibility(bool powerBi, int level, bool onPremisesOrFile, bool dual, bool lake)
+    {
+        var db = NewDatabase(compatibilityLevel: level);
+        db.CompatibilityMode = powerBi ? Microsoft.AnalysisServices.CompatibilityMode.PowerBI : Microsoft.AnalysisServices.CompatibilityMode.AnalysisServices;
+        var choices = TomModelPropertyChoices.For(db, null, onPremisesOrFile);
+        Assert.Equal(dual, choices["defaultMode"].Contains("Dual"));
+        Assert.Equal(lake, choices["defaultMode"].Contains("DirectLake"));
+        Assert.DoesNotContain("Default", choices["defaultMode"]);
+        Assert.DoesNotContain("Push", choices["defaultMode"]);
+        Assert.Equal(["Full", "Sample"], choices["defaultDataView"]);
+        Assert.Equal(powerBi, choices["compatibilityLevel"].Contains("1604"));
+        Assert.Equal(level >= 1470, choices["discourageImplicitMeasures"].Contains("true"));
+    }
+
+    [Fact]
+    public void ExcelFileRetainsItsLevelWithoutOfferingAnalysisServicesUpgradesOrDualMode()
+    {
+        var db = NewDatabase(compatibilityLevel: 1601);
+        db.CompatibilityMode = Microsoft.AnalysisServices.CompatibilityMode.Excel;
+        var choices = TomModelPropertyChoices.For(db, null, onPremisesOrFile: true);
+        Assert.Equal(["1601"], choices["compatibilityLevel"]);
+        Assert.DoesNotContain("Dual", choices["defaultMode"]);
+    }
+
+    [Fact]
+    public void ServerOffersOnlyAdvertisedUpgradesAndAlwaysRetainsItsCurrentLevel()
+    {
+        var db = NewDatabase(compatibilityLevel: 1601);
+        var choices = TomModelPropertyChoices.For(db, [1400, 1700, 1000000, 1700], onPremisesOrFile: false);
+        Assert.Equal(["1601", "1700"], choices["compatibilityLevel"]);
+        Assert.Equal(["1601"], TomModelPropertyChoices.For(db, [], onPremisesOrFile: false)["compatibilityLevel"]);
+    }
+
     [Fact]
     public void SetProperty_ScalarProperties_Apply()
     {

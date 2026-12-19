@@ -1,12 +1,103 @@
 using Tomix.App.Models;
 using Tomix.App.Mutations;
 using Tomix.App.Save;
+using Tomix.App.State;
 using Tomix.Core.Models;
 
 namespace Tomix.App.Tests;
 
 public sealed class SaveModelHandlerTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Save_PatchesMirrorParametersAndRemembersThemOnlyAfterSuccessfulSync(bool deploySucceeds)
+    {
+        using var config = new TempDir();
+        using var dir = new TempDir();
+        var primary = new ModelReference(dir.Path);
+        var mirror = ModelReference.Remote("localhost:53001", "Sandbox");
+        var original = new Dictionary<string, string> { ["Host"] = "old", ["Region"] = "north", ["Removed"] = "retired" };
+        var settings = new MirrorParameterStore(config.Path);
+        settings.Write(primary, mirror, original);
+        var provider = new StubSaveProvider(dir.Path, deploySucceeds);
+        var edits = new MirrorParameterEdits(new Dictionary<string, string> { ["Host"] = "next" }, ["Removed"]);
+        var request = new SaveModelRequest(primary, null, "tmdl", true, false, SyncTarget: mirror, ParameterEdits: edits);
+
+        var result = await new SaveModelHandler([provider], mirrorParameters: settings).HandleAsync(request, CancellationToken.None);
+
+        Assert.True(provider.Session.Exported);
+        var proposed = new Dictionary<string, string> { ["Host"] = "next", ["Region"] = "north" };
+        Assert.Equal(proposed, provider.Session.Deployment!.EffectiveOptions.MirrorParameters);
+        Assert.Equal(deploySucceeds ? 0 : 1, result.ExitCode);
+        Assert.Equal(deploySucceeds ? proposed : original, new MirrorParameterStore(config.Path).Read(primary, mirror).Values);
+    }
+
+    [Fact]
+    public async Task Save_RejectsOutdatedParameterEditsIfAnotherDeploymentChangesTheSettings()
+    {
+        using var config = new TempDir();
+        using var dir = new TempDir();
+        var primary = new ModelReference(dir.Path);
+        var mirror = ModelReference.Remote("localhost:53001", "Sandbox");
+        var settings = new MirrorParameterStore(config.Path);
+        var provider = new StubSaveProvider(dir.Path, deploySucceeds: true);
+        provider.Session.OnExport = () => settings.Write(primary, mirror, new Dictionary<string, string> { ["Host"] = "newer" });
+        var request = new SaveModelRequest(primary, null, "tmdl", true, false, SyncTarget: mirror,
+            ParameterEdits: new MirrorParameterEdits(new Dictionary<string, string> { ["Region"] = "north" }, []));
+
+        var result = await new SaveModelHandler([provider], mirrorParameters: settings).HandleAsync(request, CancellationToken.None);
+
+        Assert.True(provider.Session.Exported);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(SyncStatus.Failed, result.Data!.Sync.Status);
+        Assert.Contains("settings changed", result.Data.Sync.Warning);
+        Assert.Null(provider.Session.Deployment);
+        Assert.Equal("newer", Assert.Single(settings.Read(primary, mirror).Values).Value);
+    }
+
+    [Theory]
+    [InlineData(true, "TOMIX_MIRROR_PARAMETER_INVALID")]
+    [InlineData(false, "TOMIX_MIRROR_PARAMETER_TARGET")]
+    public async Task Save_RejectsInvalidMirrorEditsBeforeExport(bool syncing, string code)
+    {
+        using var config = new TempDir();
+        using var dir = new TempDir();
+        var primary = new ModelReference(dir.Path);
+        var mirror = ModelReference.Remote("localhost:53001", "Sandbox");
+        var settings = new MirrorParameterStore(config.Path);
+        var provider = new StubSaveProvider(dir.Path, deploySucceeds: true);
+        var request = new SaveModelRequest(primary, null, "tmdl", true, false, SyncTarget: syncing ? mirror : null,
+            ParameterEdits: new MirrorParameterEdits(new Dictionary<string, string> { ["Unknown"] = "value" }, []));
+
+        var result = await new SaveModelHandler([provider], mirrorParameters: settings).HandleAsync(request, CancellationToken.None);
+
+        Assert.Equal(2, result.ExitCode);
+        Assert.Equal(code, Assert.Single(result.Diagnostics).Code);
+        Assert.False(provider.Session.Exported);
+        Assert.Null(provider.Session.Deployment);
+        Assert.Empty(settings.Read(primary, mirror).Values);
+    }
+
+    [Fact]
+    public async Task Save_UsesStoredMirrorParametersForEachSyncAfterReopen()
+    {
+        using var config = new TempDir();
+        using var dir = new TempDir();
+        var primary = new ModelReference(dir.Path);
+        var mirror = ModelReference.Remote("sandbox", "Sales");
+        var settings = new MirrorParameterStore(config.Path);
+        settings.Write(primary, mirror, new Dictionary<string, string> { ["Host"] = "staging" });
+        var provider = new StubSaveProvider(dir.Path, deploySucceeds: true);
+        var handler = new SaveModelHandler([provider], mirrorParameters: new MirrorParameterStore(config.Path));
+        var request = new SaveModelRequest(primary, dir.Path, "tmdl", true, false, SyncTarget: mirror);
+        var saved = await handler.HandleAsync(request, CancellationToken.None);
+        Assert.Equal(SyncStatus.Succeeded, saved.Data!.Sync.Status);
+        Assert.Equal("staging", provider.Session.Deployment!.EffectiveOptions.MirrorParameters!["Host"]);
+        await handler.HandleAsync(request with { SyncTarget = mirror with { Database = "Other" } }, CancellationToken.None);
+        Assert.Null(provider.Session.Deployment.EffectiveOptions.MirrorParameters);
+    }
+
     [Fact]
     public async Task HandleAsync_SyncsToWorkspace_WhenSyncTargetSet()
     {
@@ -192,24 +283,28 @@ public sealed class SaveModelHandlerTests
     private sealed class StubSaveProvider : IModelProvider
     {
         private readonly string _exportDir;
-        private readonly bool _deploySucceeds;
+        public StubSaveSession Session { get; }
 
         public StubSaveProvider(string exportDir, bool deploySucceeds)
         {
             _exportDir = exportDir;
-            _deploySucceeds = deploySucceeds;
+            Session = new StubSaveSession(exportDir, deploySucceeds);
         }
 
         public bool CanOpen(ModelReference reference) => reference.Value == _exportDir;
 
         public Task<IModelSession> OpenAsync(ModelReference reference, CancellationToken ct)
-            => Task.FromResult<IModelSession>(new StubSaveSession(_exportDir, _deploySucceeds));
+            => Task.FromResult<IModelSession>(Session);
     }
 
     private sealed class StubSaveSession : IModelSession, IModelExportSession, IModelDeploySession
     {
         private readonly string _exportDir;
         private readonly bool _deploySucceeds;
+
+        public ModelDeployRequest? Deployment { get; private set; }
+        public bool Exported { get; private set; }
+        public Action? OnExport { get; set; }
 
         public StubSaveSession(string exportDir, bool deploySucceeds)
         {
@@ -223,15 +318,24 @@ public sealed class SaveModelHandlerTests
             => Task.FromResult(new ModelSummary("stub", 1601, 1, 0, 0, 0, 0));
 
         public Task<ModelSnapshot> GetSnapshotAsync(CancellationToken _)
-            => Task.FromResult(new ModelSnapshot("stub", 1601, []));
+            => Task.FromResult(new ModelSnapshot("stub", 1601, [Parameter("Host"), Parameter("Region")]));
+
+        private static ModelObject Parameter(string name)
+            => new(name, ModelObjectKind.Expression, "Expressions/" + name, "M",
+                "\"" + name + "\" meta [IsParameterQuery=true, Type=\"Text\"]", null, false, null, []);
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
         public Task<ModelExportResult> ExportAsync(ModelExportRequest request, CancellationToken ct)
-            => Task.FromResult(new ModelExportResult(_exportDir, request.Serialization));
+        {
+            Exported = true;
+            OnExport?.Invoke();
+            return Task.FromResult(new ModelExportResult(_exportDir, request.Serialization));
+        }
 
         public Task<ModelDeployResult> DeployAsync(ModelDeployRequest request, CancellationToken ct)
         {
+            Deployment = request;
             if (_deploySucceeds)
                 return Task.FromResult(new ModelDeployResult(request.Server, request.Database ?? "stub", "updated", 42));
 

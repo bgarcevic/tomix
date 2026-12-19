@@ -2,12 +2,21 @@ using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Tomix.App.Connect;
+using Tomix.App.Format;
 using Tomix.App.Models;
+using Tomix.App.Mutations;
+using Tomix.App.Query;
+using Tomix.App.Refresh;
 using Tomix.App.Session;
 using Tomix.Cli.Commands;
 using Tomix.Cli.Interactive;
+using Tomix.Cli.Output;
+using Tomix.Core.Dax;
 using Tomix.Core.Diagnostics;
 using Tomix.Core.Models;
+using Tomix.Core.Paths;
+using Tomix.Core.Properties;
 
 namespace Tomix.Cli.Serve;
 
@@ -17,8 +26,9 @@ namespace Tomix.Cli.Serve;
 /// JSON output captured as the result; opening, closing, the snapshot and the tree act on the
 /// session directly. Notifications reach every client through the <see cref="SessionHost"/>.
 /// </summary>
-internal sealed class ServeSession : IProtocolMethods
+internal sealed partial class ServeSession : IProtocolMethods
 {
+    private static readonly TimeSpan WorkspaceCheckTimeout = TimeSpan.FromSeconds(90);
     private readonly SessionHost _host;
     private Action<string, JsonNode?> _notify = (_, _) => { };
     private string _client = "client";
@@ -38,14 +48,18 @@ internal sealed class ServeSession : IProtocolMethods
         "session.open", "session.close", "session.status", "session.save", "session.snapshot", "session.history",
         "session.undo", "session.redo", "session.reload", "transaction.begin", "transaction.commit", "transaction.rollback",
         "model.summary", "model.tree", "object.get", "object.find", "deps.get", "object.add", "object.set",
-        "object.remove", "object.move", "model.replace", "bpa.run", "bpa.fix", "dax.format", "dax.check", "command.run"
+        "object.remove", "object.move", "model.replace", "bpa.run", "bpa.fix", "dax.format", "dax.check", "query.run", "command.run",
+        "workspace.configure", "workspace.deploy", "workspace.list", "workspace.models", "workspace.parameters", "expression.diagnose", "dax.vocabulary", "data.refresh", "model.refresh",
+        "deploy.preview", "deploy.apply", "deploy.discard", "deploy.parameters"
     ];
 
     public IReadOnlyList<string> Notifications { get; } =
-        ["model.changed", "session.state", "session.saved", "transaction.opened", "transaction.closed", "diagnostics.updated"];
+        ["model.changed", "session.state", "session.saved", "transaction.opened", "transaction.closed", "diagnostics.updated", "workspace.changed", "query.completed", "$/progress"];
 
     /// <summary>What this client asked to be kept up to date on (<c>capabilities.diagnostics</c>).</summary>
     internal DiagnosticsInterest Interest { get; private set; }
+
+    internal bool WantsQueryResults { get; private set; }
 
     public string Attach(string clientName, JsonObject? capabilities, Action<string, JsonNode?> notify)
     {
@@ -57,6 +71,7 @@ internal sealed class ServeSession : IProtocolMethods
             JsonObject options => Flag(options, "bpa") ? DiagnosticsInterest.WithBpa : DiagnosticsInterest.Model,
             _ => throw ProtocolException.InvalidParams("'capabilities.diagnostics' must be true, false or an object such as { \"bpa\": true }.")
         };
+        WantsQueryResults = capabilities is not null && Flag(capabilities, "queryResults");
         _notify = notify;
         _client = _host.Reserve(clientName);
         _joined = true;
@@ -77,11 +92,61 @@ internal sealed class ServeSession : IProtocolMethods
                 return await OpenAsync(parameters, cancellationToken);
             case "session.close":
                 return await CloseAsync(parameters, cancellationToken);
+            case "workspace.list":
+            case "workspace.models":
+                return await BrowseWorkspaceAsync(method, parameters, cancellationToken);
+            case "deploy.discard":
+                return await DiscardDeployAsync(parameters);
+            case "expression.diagnose":
+                Only(parameters, method, "expression", "lang");
+                var expression = Text(parameters, "expression") ?? throw ProtocolException.InvalidParams("expression.diagnose needs 'expression'.");
+                if (!FormatterLanguages.TryNormalize(Text(parameters, "lang"), out var language))
+                    throw ProtocolException.InvalidParams("'lang' must be 'dax' or 'm'.");
+                var issues = await ExpressionDiagnostics.AnalyzeAsync(expression, language, cancellationToken);
+                return Envelope(new JsonObject
+                {
+                    ["diagnostics"] = JsonSerializer.SerializeToNode(issues, ProtocolJsonContext.Default.IReadOnlyListExpressionDiagnostic)
+                }, Bind());
+            case "dax.vocabulary":
+                Only(parameters, method);
+                return Envelope(new JsonObject
+                {
+                    ["functions"] = JsonSerializer.SerializeToNode(DaxLanguage.FunctionNames, ProtocolJsonContext.Default.IReadOnlyListString),
+                    ["keywords"] = JsonSerializer.SerializeToNode(DaxLanguage.Keywords, ProtocolJsonContext.Default.IReadOnlyListString)
+                }, Bind());
         }
 
         var scope = Bind() ?? throw ProtocolException.Tomix(
             "TOMIX_SESSION_NO_MODEL", $"No model is open for '{method}'.", "Send 'session.open' first.", exitCode: 2);
         await ResolveIdAsync(scope, method, parameters, cancellationToken);
+        if (method is "workspace.parameters" or "deploy.parameters")
+            return await DeploymentParametersAsync(scope, method, parameters, cancellationToken);
+        if (method == "query.run")
+            return await QueryAsync(scope, parameters, cancellationToken);
+        if (method is "data.refresh" or "model.refresh")
+            return await RefreshDataAsync(scope, method, parameters, cancellationToken);
+        if (method is "workspace.configure" or "workspace.deploy" or "deploy.preview" or "deploy.apply" || (method == "session.save" && parameters.ContainsKey("expectedWorkspace")))
+        {
+            if (_handler!.InTransaction)
+                throw ProtocolException.Tomix("TOMIX_SESSION_TRANSACTION_OPEN", "A model transaction is open.",
+                    "Commit or roll back the transaction first.", 2);
+            await _host.WorkspaceGate.WaitAsync(cancellationToken);
+            try
+            {
+                if (method == "workspace.configure")
+                    return await ConfigureWorkspaceAsync(scope, parameters, cancellationToken);
+                if (method == "workspace.deploy")
+                    return await DeployWorkspaceAsync(scope, parameters, cancellationToken);
+                if (method is "deploy.preview" or "deploy.apply")
+                    return await DirectDeployAsync(scope, method, parameters, cancellationToken);
+                parameters.Remove("expectedWorkspace", out var expected);
+                return await SaveReviewedAsync(scope, parameters, expected, cancellationToken);
+            }
+            finally
+            {
+                _host.WorkspaceGate.Release();
+            }
+        }
         if (method == "session.snapshot")
             return Envelope(await SnapshotAsync(scope, cancellationToken), scope);
         if (method == "model.tree")
@@ -91,6 +156,17 @@ internal sealed class ServeSession : IProtocolMethods
 
         if (method == "deps.get")
             Direction(parameters);
+        // The CLI interprets an omitted expression as a model-wide format and "-" as stdin.
+        // A protocol client's explicit draft must never select either operation.
+        if (method == "dax.format" && parameters.ContainsKey("expression"))
+        {
+            var draft = Text(parameters, "expression");
+            if (string.IsNullOrWhiteSpace(draft) || draft == "-")
+                throw ProtocolException.InvalidParams("Pass DAX or M text in 'expression' to format a draft.");
+        }
+        var editable = method == "object.get" && Flag(parameters, "editable");
+        if (method == "object.get")
+            parameters.Remove("editable");
         var route = ProtocolRoutes.All[method];
         var arguments = ProtocolRoutes.Arguments(method, route, parameters, _root!);
         JsonObject result;
@@ -120,7 +196,17 @@ internal sealed class ServeSession : IProtocolMethods
         }
 
         if (method == "object.get")
-            await AddIdsAsync(scope, result["data"], cancellationToken);
+            await AddObjectMetadataAsync(scope, result["data"], editable, cancellationToken);
+        if (method == "session.status" && result["data"] is JsonObject status)
+        {
+            var mirror = _host.Opener.WorkspaceMirror(scope.Model);
+            if (mirror is not null)
+                status["workspace"] = WorkspaceTarget(mirror);
+            if (await DataTargetAsync(scope, mirror, cancellationToken) is { } target)
+                status["dataTarget"] = WorkspaceTarget(target);
+            if (scope.Model.Database is { } database)
+                status["database"] = database;
+        }
         Announce(method, parameters, result);
         return result;
     }
@@ -131,6 +217,7 @@ internal sealed class ServeSession : IProtocolMethods
     /// </summary>
     public async ValueTask DetachAsync()
     {
+        await DiscardDeployPreviewAsync();
         if (Bind() is not null && _handler!.InTransaction)
         {
             var transaction = _handler.Status().Data!.Transaction!.Id;
@@ -165,6 +252,323 @@ internal sealed class ServeSession : IProtocolMethods
         return _scope;
     }
 
+    private static JsonObject WorkspaceTarget(ModelReference mirror)
+        => new() { ["server"] = ModelReference.DataSourceOf(mirror.Value), ["database"] = mirror.Database };
+
+    private static async Task<ModelReference?> DataTargetAsync(SessionScope scope, ModelReference? mirror, CancellationToken cancellationToken)
+    {
+        if (!scope.Model.IsRemote)
+            return mirror is { IsRemote: true } && !string.IsNullOrWhiteSpace(mirror.Database) ? mirror : null;
+        if (!string.IsNullOrWhiteSpace(scope.Model.Database))
+            return scope.Model;
+        // A server connection opened without a catalog (e.g. Desktop) has already selected a database.
+        var snapshot = await scope.Session.GetLiveSnapshotAsync(cancellationToken);
+        return scope.Model with { Database = snapshot.Snapshot.Name };
+    }
+
+    private async Task<JsonNode> RefreshDataAsync(SessionScope scope, string method, JsonObject parameters, CancellationToken cancellationToken)
+    {
+        var token = ProgressToken(parameters);
+        IReadOnlyList<string>? tables = null;
+        if (method == "data.refresh")
+        {
+            Only(parameters, method, "table", "expectedTarget");
+            var table = Text(parameters, "table");
+            if (string.IsNullOrWhiteSpace(table))
+                throw ProtocolException.InvalidParams("data.refresh needs a table name.");
+            tables = [table];
+        }
+        else
+        {
+            Only(parameters, method, "expectedTarget");
+        }
+        if (parameters["expectedTarget"] is not JsonObject expected)
+            throw ProtocolException.InvalidParams($"{method} needs the reviewed 'expectedTarget'.");
+        var target = await DataTargetAsync(scope, _host.Opener.WorkspaceMirror(scope.Model), cancellationToken)
+            ?? throw ProtocolException.Tomix("TOMIX_REFRESH_NO_REMOTE_TARGET", "This model has no server refresh target.",
+                "Open a server model or enable a workspace mirror.", 2);
+        if (!JsonNode.DeepEquals(expected, WorkspaceTarget(target)))
+            throw ProtocolException.Tomix("TOMIX_CONFIRMATION_REQUIRED", "The refresh destination has changed.",
+                "Review the current server and database and confirm the refresh again.", 1);
+
+        using var progress = token is null ? null : new RefreshProgressReporter(token, _host.Time,
+            notification => Notify("$/progress", notification));
+        scope.Source.Options = new LiveLeaseOptions(_client, method);
+        var request = new ModelRefreshRequest(target.Database, "full", tables, Partitions: null);
+        var result = scope.Model.IsRemote
+            ? await RefreshModelHandler.RefreshSavedDataAsync(scope.Source, scope.Model, request, progress, cancellationToken)
+            : await RefreshModelHandler.RefreshSavedDataAsync(_host.Opener.SavedModels, target, request, progress, cancellationToken);
+        if (!result.Success || result.Data is null)
+        {
+            var diagnostic = result.Diagnostics.First();
+            throw ProtocolException.Tomix(diagnostic.Code, diagnostic.Message, diagnostic.Hint, result.ExitCode);
+        }
+        return Envelope(JsonNode.Parse(JsonOutput.Serialize(result.Data))!.AsObject(), scope);
+    }
+
+    private async Task<JsonNode> DeployWorkspaceAsync(SessionScope scope, JsonObject parameters, CancellationToken cancellationToken)
+    {
+        const string method = "workspace.deploy";
+        Only(parameters, method, "expectedWorkspace");
+        if (!scope.Model.IsLocalPath || parameters["expectedWorkspace"] is not JsonObject expected)
+            throw ProtocolException.InvalidParams($"{method} needs a local primary and a reviewed 'expectedWorkspace'.");
+        var token = ProgressToken(parameters);
+        using var progress = token is null ? null : MutationProgress.Use(message =>
+            Notify("$/progress", new JsonObject { ["token"] = token.DeepClone(), ["message"] = message }));
+        // Hold the live lease so a save cannot rewrite the TMDL while the one-shot source
+        // reads it, or push a newer model before this deployment finishes.
+        await using var lease = await scope.Session.LeaseAsync(new LiveLeaseOptions(_client, method), cancellationToken);
+        var mirror = _host.Opener.WorkspaceMirror(scope.Model, out var remoteWorkspace);
+        CheckWorkspace(expected, mirror);
+        using var deployment = remoteWorkspace ? _host.Opener.MirrorParameters.AcquireDeployment(scope.Model, mirror!) : null;
+        var overrides = remoteWorkspace ? _host.Opener.MirrorParameters.Read(scope.Model, mirror!).Values : null;
+        var result = await ConnectWorkspaceHandler.DeployMirrorAsync(_host.Opener.SavedModels, scope.Model,
+            mirror!, overwrite: true, cancellationToken, parameterOverrides: overrides);
+        if (!result.Success || result.Data is null)
+        {
+            var diagnostic = result.Diagnostics.First();
+            throw ProtocolException.Tomix(diagnostic.Code, diagnostic.Message, diagnostic.Hint, result.ExitCode);
+        }
+        await lease.CommitAsync(CancellationToken.None);
+        var envelope = JsonNode.Parse(JsonOutput.Serialize(new CommandEnvelope<ModelDeployResult>(result.Data, result.Diagnostics)))!.AsObject();
+        if (result.Diagnostics.Count > 0)
+            envelope["data"]!["warning"] = string.Join(" ", result.Diagnostics.Select(d => d.Message));
+        envelope["version"] = scope.Session.Version;
+        return envelope;
+    }
+
+    private void CheckWorkspace(JsonNode? expected, ModelReference? mirror)
+    {
+        var current = mirror is null ? null : WorkspaceTarget(mirror);
+        if (JsonNode.DeepEquals(expected, current))
+            return;
+        Notify("workspace.changed", new JsonObject { ["enabled"] = mirror is not null, ["workspace"] = current });
+        throw ProtocolException.Tomix("TOMIX_WORKSPACE_CHANGED", "The workspace mirror has changed.",
+            "Review the current target and try again.", 1);
+    }
+
+    private async Task<JsonNode> SaveReviewedAsync(SessionScope scope, JsonObject parameters, JsonNode? expected, CancellationToken cancellationToken)
+    {
+        var mirror = _host.Opener.WorkspaceMirror(scope.Model, out var remoteWorkspace);
+        CheckWorkspace(expected, mirror);
+        scope.ReviewedMirror = mirror;
+        scope.ReviewedRemoteWorkspace = remoteWorkspace;
+        if (mirror is null)
+            parameters["noSync"] = true;
+        try
+        {
+            const string method = "session.save";
+            var args = ProtocolRoutes.Arguments(method, ProtocolRoutes.All[method], parameters, _root!);
+            var result = await RunAsync(method, args, cancellationToken);
+            Announce(method, parameters, result);
+            return result;
+        }
+        finally
+        {
+            scope.ReviewedMirror = null;
+            scope.ReviewedRemoteWorkspace = false;
+        }
+    }
+
+    private async Task<JsonObject> BrowseWorkspaceAsync(string method, JsonObject parameters, CancellationToken cancellationToken)
+    {
+        var args = new List<string> { "connect", "--list" };
+        if (method == "workspace.list")
+        {
+            Only(parameters, method);
+            args.Add("--remote");
+        }
+        else
+        {
+            Only(parameters, method, "server", "workspaceId");
+            var server = Text(parameters, "server");
+            if (string.IsNullOrWhiteSpace(server))
+                throw ProtocolException.InvalidParams("workspace.models needs a workspace name or XMLA server.");
+            if (Text(parameters, "workspaceId") is { } id)
+                args.Add($"--workspace-id={id}");
+            args.AddRange(["--names-only", "--", server.Trim()]);
+        }
+
+        var scope = Bind();
+        var envelope = await RunJsonAsync(_root!, method, args, _host.Log, cancellationToken);
+        envelope["version"] = scope?.Session.Version ?? 0;
+        return envelope;
+    }
+
+    private async Task<JsonNode> ConfigureWorkspaceAsync(SessionScope scope, JsonObject parameters, CancellationToken cancellationToken)
+    {
+        Only(parameters, "workspace.configure", "enabled", "server", "database", "overwrite", "deploy", "expectedWorkspace",
+            "parameterOverrides", "expectedParameterRevision");
+        if (parameters["enabled"] is null || !scope.Model.IsLocalPath)
+            throw ProtocolException.InvalidParams("workspace.configure needs a local model and an explicit enabled flag.");
+
+        var enable = Flag(parameters, "enabled");
+        var deploy = Flag(parameters, "deploy");
+        var overrides = ParameterOverrides(parameters, deploy);
+        if (deploy && (!enable || !parameters.ContainsKey("expectedWorkspace")))
+            throw ProtocolException.InvalidParams("Initial deployment requires enabled:true and the reviewed expectedWorkspace (null if none).");
+        if (parameters.ContainsKey("expectedWorkspace"))
+            CheckWorkspace(parameters["expectedWorkspace"], _host.Opener.WorkspaceMirror(scope.Model));
+        var progressToken = ProgressToken(parameters);
+        using var progress = progressToken is null ? null : MutationProgress.Use(message =>
+            Notify("$/progress", new JsonObject { ["token"] = progressToken.DeepClone(), ["message"] = message }));
+        var arguments = new List<string> { "connect" };
+        if (enable)
+        {
+            var server = ModelReference.NormalizeEndpoint(Text(parameters, "server")?.Trim());
+            var database = Text(parameters, "database")?.Trim();
+            if (!ModelReference.IsRemoteEndpoint(server) || string.IsNullOrWhiteSpace(database))
+                throw ProtocolException.InvalidParams("Specify the workspace or XMLA server and the mirror database.");
+            if (deploy)
+                return await DeployAndEnableWorkspaceAsync(scope, server!, database, Flag(parameters, "overwrite"),
+                    parameters["expectedWorkspace"], progressToken, overrides, Text(parameters, "expectedParameterRevision"), cancellationToken);
+            arguments.Add($"--workspace={server}");
+            if (Flag(parameters, "overwrite"))
+                arguments.Add("--overwrite");
+            arguments.AddRange(["--", scope.Model.Value, database]);
+        }
+        else
+        {
+            // Disabling an already inactive mirror must leave other models' connections alone.
+            if (_host.Opener.WorkspaceMirror(scope.Model) is null)
+                return Envelope(new JsonObject { ["enabled"] = false }, scope);
+            arguments.AddRange(["--", scope.Model.Value]);
+        }
+
+        if (enable)
+            await CheckConnectionAsync(token => RunAsync("workspace.configure", arguments, token), cancellationToken);
+        else
+            await RunAsync("workspace.configure", arguments, cancellationToken);
+        var target = _host.Opener.WorkspaceMirror(scope.Model);
+        var data = new JsonObject { ["enabled"] = target is not null, ["workspace"] = target is null ? null : WorkspaceTarget(target) };
+        _host.Broadcast("workspace.changed", data.DeepClone().AsObject());
+        return Envelope(data, scope);
+    }
+
+    private async Task<T> CheckConnectionAsync<T>(Func<CancellationToken, Task<T>> check, CancellationToken cancellationToken)
+    {
+        using var deadline = new CancellationTokenSource(WorkspaceCheckTimeout, _host.Time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        try
+        {
+            return await check(linked.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw ProtocolException.Tomix("TOMIX_WORKSPACE_UNREACHABLE",
+                $"The mirror connection check timed out after {WorkspaceCheckTimeout.TotalSeconds:0} seconds.",
+                "Check the server address and your XMLA access, then try again.", 1);
+        }
+    }
+
+    private async Task<JsonNode> DeployAndEnableWorkspaceAsync(SessionScope scope, string server, string database,
+        bool overwrite, JsonNode? expected, JsonNode? progressToken, Dictionary<string, string>? overrides,
+        string? expectedRevision, CancellationToken cancellationToken)
+    {
+        var reviewedConnection = _host.Opener.ActiveConnection;
+        MutationProgress.Report("Checking the mirror on the XMLA server…");
+        // Only a read can outlive cancellation. Some XMLA drivers block inside ListDatabasesAsync.
+        var probe = await CheckConnectionAsync(token =>
+            Task.Run(() => _host.Opener.Workspaces.ProbeAsync(new(server, database), token), token).WaitAsync(token), cancellationToken);
+        if (probe.Status == ConnectWorkspaceProbeStatus.Unreachable)
+            throw ProtocolException.Tomix("TOMIX_WORKSPACE_UNREACHABLE",
+                ConnectRenderer.WorkspaceConnectMessage(server, probe.Diagnostics[0].Message), probe.Diagnostics[0].Hint, 1);
+        if (probe.Status == ConnectWorkspaceProbeStatus.Exists && !overwrite)
+            throw ProtocolException.Tomix("TOMIX_CONFIRMATION_REQUIRED",
+                $"The mirror database '{database}' already exists on {ModelReference.DataSourceOf(server)}.",
+                "Confirm replacement of the destination definition to enable this mirror.", 1);
+
+        var target = ModelReference.Remote(server, probe.ResolvedDatabase ?? database);
+        // A live save cannot rewrite the primary files while the deployer reads their saved definition.
+        await using var lease = await scope.Session.LeaseAsync(new LiveLeaseOptions(_client, "workspace.configure"), cancellationToken);
+        CheckWorkspace(expected, _host.Opener.WorkspaceMirror(scope.Model));
+        if (reviewedConnection != _host.Opener.ActiveConnection)
+            throw ProtocolException.Tomix("TOMIX_WORKSPACE_CHANGED", "The active connection changed during the mirror check.",
+                "Review the connection before deploying.", 1);
+        using var deployment = _host.Opener.MirrorParameters.AcquireDeployment(scope.Model, target);
+        var settings = _host.Opener.MirrorParameters.Read(scope.Model, target);
+        if (overrides is not null || settings.Values.Count > 0)
+            CheckMirrorParameterTarget(scope, target);
+        if (overrides is not null && expectedRevision != settings.Revision)
+            throw ProtocolException.Tomix("TOMIX_WORKSPACE_CHANGED", "The mirror or its parameter settings changed.",
+                "Reload the mirror parameters before deploying.", 1);
+        cancellationToken.ThrowIfCancellationRequested();
+        void ReportDeployment()
+        {
+            if (progressToken is not null)
+                Notify("$/progress", new JsonObject
+                {
+                    ["token"] = progressToken.DeepClone(),
+                    ["stage"] = "deploying",
+                    ["message"] = "Deploying the saved primary to the mirror…"
+                });
+        }
+        var deploy = await ConnectWorkspaceHandler.DeployMirrorAsync(_host.Opener.SavedModels, scope.Model, target,
+            overwrite, cancellationToken, ReportDeployment, overrides ?? settings.Values);
+        if (!deploy.Success)
+        {
+            var error = deploy.Diagnostics.First(d => d.Severity == DiagnosticSeverity.Error);
+            throw ProtocolException.Tomix(error.Code, $"{error.Message} Workspace settings were not changed.", error.Hint, deploy.ExitCode);
+        }
+
+        // Complete the local handoff on a successful XMLA response even if the caller just disconnected.
+        MutationProgress.Report("Saving workspace settings…");
+        try
+        {
+            if (reviewedConnection != _host.Opener.ActiveConnection)
+                throw ProtocolException.Tomix("TOMIX_WORKSPACE_CHANGED",
+                    $"Deployed the saved primary to '{target.Database}' on {ModelReference.DataSourceOf(server)}. The active connection changed during deployment.",
+                    "Review the current connection before enabling workspace mode.", 1);
+            if (overrides is not null)
+                _host.Opener.MirrorParameters.Write(scope.Model, target, overrides);
+            _host.Opener.SetWorkspaceMirror(scope.Model, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw ProtocolException.Tomix("TOMIX_WORKSPACE_SETTINGS_FAILED",
+                $"Deployed the saved primary to '{target.Database}' on {ModelReference.DataSourceOf(server)}, but could not finish saving workspace settings: {ex.Message}",
+                "Check the active connection and write access to the Tomix configuration directory.", 1);
+        }
+        await lease.CommitAsync(CancellationToken.None);
+        var data = new JsonObject { ["enabled"] = true, ["deployed"] = true, ["workspace"] = WorkspaceTarget(target) };
+        if (deploy.Diagnostics.Count > 0)
+            data["warning"] = string.Join(" ", deploy.Diagnostics.Select(d => d.Message));
+        _host.Broadcast("workspace.changed", data.DeepClone().AsObject());
+        var response = Envelope(data, scope);
+        if (deploy.Diagnostics.Count > 0)
+            response["diagnostics"] = JsonNode.Parse(JsonOutput.Serialize(deploy.Diagnostics));
+        return response;
+    }
+
+    private async Task<JsonNode> QueryAsync(SessionScope scope, JsonObject parameters, CancellationToken cancellationToken)
+    {
+        var mirror = _host.Opener.WorkspaceMirror(scope.Model);
+        if (parameters.Remove("expectedWorkspace", out var expected))
+            CheckWorkspace(expected, mirror);
+        Only(parameters, "query.run", "query", "maxRows", "progressToken");
+        var query = Text(parameters, "query") ?? throw ProtocolException.InvalidParams("query.run needs 'query'.");
+        var maxRows = 1000;
+        if (parameters.ContainsKey("maxRows") &&
+            (parameters["maxRows"] is not JsonValue value || !value.TryGetValue(out maxRows) || maxRows < 1))
+            throw ProtocolException.InvalidParams("'maxRows' must be a positive integer.");
+
+        scope.Source.Options = new LiveLeaseOptions(_client, "query.run");
+        var result = !scope.Model.IsRemote && mirror is not null
+            ? await _host.Opener.Queries.HandleAsync(new QueryModelRequest(
+                mirror.Value, null, mirror.Database, null, query, null, maxRows, NoValidate: false), null, cancellationToken)
+            : await QueryModelHandler.HandleSessionAsync(scope.Source, scope.Model, query, maxRows, cancellationToken);
+        if (!result.Success || result.Data is null)
+        {
+            var diagnostic = result.Diagnostics.First();
+            throw ProtocolException.Tomix(diagnostic.Code, diagnostic.Message, diagnostic.Hint, result.ExitCode);
+        }
+
+        var envelope = JsonNode.Parse(JsonOutput.Serialize(new CommandEnvelope<QueryModelResult>(result.Data, result.Diagnostics)))!.AsObject();
+        envelope["version"] = scope.Session.Version;
+        _host.AnnounceQuery(this, query, result.Data);
+        return envelope;
+    }
+
     private async Task<JsonNode> OpenAsync(JsonObject parameters, CancellationToken cancellationToken)
     {
         var model = Text(parameters, "model");
@@ -186,6 +590,7 @@ internal sealed class ServeSession : IProtocolMethods
         if (failure is not null)
             throw ProtocolException.Tomix(failure.Code, failure.Message, failure.Hint, exitCode: 2);
 
+        await DiscardDeployPreviewAsync();
         await _host.ReplaceAsync(session);
         var scope = Bind()!;
         return Envelope(StatusData(), scope);
@@ -237,6 +642,7 @@ internal sealed class ServeSession : IProtocolMethods
 
         var version = scope.Session.Version;
         await _handler!.RollbackOpenTransactionAsync(cancellationToken);
+        await DiscardDeployPreviewAsync();
         await _host.ReplaceAsync(null);
         return new JsonObject
         {
@@ -459,15 +865,34 @@ internal sealed class ServeSession : IProtocolMethods
             throw ProtocolException.InvalidParams($"'{text}' is not an object ID; IDs look like \"o1k3\".");
 
         var snapshot = await scope.Session.GetLiveSnapshotAsync(cancellationToken);
-        if (!snapshot.Index.TryGetPath(id, out var path))
+        if (!snapshot.Index.TryGetObject(id, out var obj))
             throw ProtocolException.Tomix(
                 "TOMIX_OBJECT_NOT_FOUND",
                 $"No object has ID {text} in this session.",
                 "IDs last only for the session; call 'session.snapshot' for the current ones.",
                 exitCode: 1);
 
+        // A measure and a partition can share a path. Keep the requested identity when
+        // translating to commands that disambiguate by object kind.
+        if (obj.Kind == ModelObjectKind.Model)
+        {
+            if (method is not ("object.get" or "object.set"))
+                throw ProtocolException.InvalidParams($"{method} requires a child object of the model.");
+            if (Text(parameters, "type") is { } rootType && !rootType.Equals("Model", StringComparison.OrdinalIgnoreCase))
+                throw ProtocolException.InvalidParams($"'{text}' identifies the model, not a {rootType}.");
+            // The CLI addresses the model by "."; its --type selectors are for child objects.
+            parameters.Remove("type");
+        }
+        else if (method is "object.get" or "object.set" or "object.remove" or "object.move" or "deps.get")
+        {
+            if (Text(parameters, "type") is { } requested &&
+                (!ModelObjectTypeCatalog.TryParse(requested, out var kind) || !obj.Kind.Matches(kind)))
+                throw ProtocolException.InvalidParams($"'{text}' identifies a {obj.Kind}, not a {requested}.");
+            parameters["type"] = obj.Kind.ToString();
+        }
+
         parameters.Remove("id");
-        parameters["path"] = path;
+        parameters["path"] = obj.Path;
     }
 
     /// <summary><c>direction</c> of <c>deps.get</c> as the flags of <c>tx deps</c>.</summary>
@@ -505,7 +930,10 @@ internal sealed class ServeSession : IProtocolMethods
                 pending.Push(node.Children[i]);
         }
 
-        return new JsonObject { ["name"] = snapshot.Snapshot.Name, ["objects"] = objects };
+        var result = new JsonObject { ["name"] = snapshot.Snapshot.Name, ["objects"] = objects };
+        if (snapshot.Snapshot.RootId.HasValue)
+            result["root"] = Describe(snapshot.Snapshot.GetRoot());
+        return result;
     }
 
     private async Task<JsonObject> TreeAsync(SessionScope scope, JsonObject parameters, CancellationToken cancellationToken)
@@ -547,10 +975,10 @@ internal sealed class ServeSession : IProtocolMethods
             ["name"] = node.Name
         };
 
-    /// <summary>Adds the session ID to each object in an <c>object.get</c> result, first among its fields.</summary>
-    private static async Task AddIdsAsync(SessionScope scope, JsonNode? data, CancellationToken cancellationToken)
+    /// <summary>Adds session IDs and, when requested, editable properties to an <c>object.get</c> result.</summary>
+    private static async Task AddObjectMetadataAsync(SessionScope scope, JsonNode? data, bool editable, CancellationToken cancellationToken)
     {
-        var index = (await scope.Session.GetLiveSnapshotAsync(cancellationToken)).Index;
+        var snapshot = await scope.Session.GetLiveSnapshotAsync(cancellationToken);
         var pending = new Stack<JsonNode?>([data]);
         while (pending.TryPop(out var node))
         {
@@ -558,8 +986,32 @@ internal sealed class ServeSession : IProtocolMethods
             {
                 case JsonObject item:
                     if (!item.ContainsKey("id") && item["path"] is JsonValue path && path.TryGetValue<string>(out var text)
-                        && index.TryGetId(text, out var id))
-                        item.Insert(0, "id", id.ToString());
+                        && Enum.TryParse<ModelObjectKind>((string?)item["type"], ignoreCase: true, out var kind)
+                        && snapshot.Index.TryGetObject(text, kind, out var modelObject))
+                    {
+                        item.Insert(0, "id", modelObject.Id!.Value.ToString());
+                        if (editable && item["properties"] is JsonObject properties)
+                        {
+                            var writable = ModelPropertyCatalog.WritableTokens(modelObject);
+                            // XMLA only accepts a model locale change before any child objects exist.
+                            if (kind == ModelObjectKind.Model && scope.Model.IsRemote && modelObject.Children.Count > 0)
+                                writable = writable.Where(key => key is not ("culture" or "collation"));
+                            if (kind == ModelObjectKind.Model && snapshot.RootPropertyChoices is { } choices)
+                            {
+                                writable = writable.Where(key => !choices.TryGetValue(key, out var values) || values.Count > 0);
+                                var options = new JsonObject();
+                                foreach (var (key, values) in choices.Where(entry => entry.Value.Count > 0))
+                                    options[key] = new JsonArray([.. values.Select(value => (JsonNode)value)]);
+                                item["propertyChoices"] = options;
+                            }
+                            var tokens = writable.Concat(properties
+                                .Select(pair => pair.Key).Where(key => key.StartsWith("annotation:", StringComparison.Ordinal)
+                                    || key.StartsWith("translation:", StringComparison.Ordinal)));
+                            item["writableProperties"] = new JsonArray([.. tokens.Select(key => (JsonNode)key)]);
+                            if (modelObject.Kind == ModelObjectKind.Relationship)
+                                item["relationshipName"] = ObjectPath.Parse(modelObject.Path)[^1].Text;
+                        }
+                    }
                     foreach (var (_, child) in item)
                         pending.Push(child);
                     break;
@@ -589,8 +1041,8 @@ internal sealed class ServeSession : IProtocolMethods
         };
     }
 
-    private static JsonObject Envelope(JsonObject data, SessionScope scope)
-        => new() { ["data"] = data, ["diagnostics"] = new JsonArray(), ["version"] = scope.Session.Version };
+    private static JsonObject Envelope(JsonObject data, SessionScope? scope)
+        => new() { ["data"] = data, ["diagnostics"] = new JsonArray(), ["version"] = scope?.Session.Version ?? 0 };
 
     private static string? Text(JsonObject parameters, string name)
         => parameters[name] switch
@@ -612,5 +1064,14 @@ internal sealed class ServeSession : IProtocolMethods
     {
         if (parameters.Select(pair => pair.Key).FirstOrDefault(key => !names.Contains(key) && key != "progressToken") is { } unknown)
             throw ProtocolException.InvalidParams($"'{unknown}' is not a parameter of {method}.");
+    }
+
+    private static JsonNode? ProgressToken(JsonObject parameters)
+    {
+        var token = parameters["progressToken"];
+        if (token is not null && (token is not JsonValue value ||
+            !(value.TryGetValue<string>(out _) || value.TryGetValue<long>(out _) || value.TryGetValue<int>(out _))))
+            throw ProtocolException.InvalidParams("'progressToken' must be a string or integer.");
+        return token;
     }
 }

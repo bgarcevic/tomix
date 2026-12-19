@@ -31,7 +31,8 @@ public sealed record MutationContext(
     StagingHandle? Staging,
     ModelReference? SyncTarget = null,
     bool Overwrite = false,
-    bool SyncSuppressed = false)
+    bool SyncSuppressed = false,
+    bool RemoteWorkspace = false)
 {
     /// <summary>True when the edit is kept (saved, staged, or applied to a live session) rather than previewed.</summary>
     public bool KeepsEdit => Mode is MutationMode.Save or MutationMode.Stage or MutationMode.Live;
@@ -137,7 +138,8 @@ public static class MutationLifecycle
         if (mode is MutationMode.None or MutationMode.Save)
             return new MutationBegin(
                 new MutationContext(mode, source, options.SaveTo, options.Serialization, options.Force, null, syncTarget, options.Overwrite,
-                    SyncSuppressed: syncSuppressed && configuredSync is not null),
+                    SyncSuppressed: syncSuppressed && configuredSync is not null,
+                    RemoteWorkspace: ModelReference.IsRemoteEndpoint(connection?.Workspace)),
                 null);
 
         if (mode == MutationMode.Revert)
@@ -182,7 +184,8 @@ public static class MutationLifecycle
         SaveValidationBaseline? validationBaseline,
         string command,
         string summary,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        MirrorParameterStore? mirrorParameters = null)
     {
         switch (context.Mode)
         {
@@ -201,7 +204,7 @@ public static class MutationLifecycle
                     ? new SyncOutcome(SyncStatus.Skipped)
                     : await WorkspaceSync.SyncAsync(
                         mutator, context.SyncTarget, context.Force,
-                        WorkspaceSync.SyncOptionsFor(command), cancellationToken);
+                        WorkspaceSync.SyncOptionsFor(command), cancellationToken, context.EffectiveModel, context.RemoteWorkspace ? mirrorParameters : null);
                 var (savedTo, persistence) = Describe(context.EffectiveModel, context.SaveTarget, export.SavedPath);
                 // A remote save reports the database it wrote to; carry it into the target.
                 var target = persistence is PersistenceKind.File

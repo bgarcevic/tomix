@@ -10,17 +10,20 @@ namespace Tomix.Cli.Serve;
 internal static class WebEndpoint
 {
     /// <param name="configure">Replaces the server, for tests.</param>
+    /// <param name="webRoot">The trusted built editor directory when installed.</param>
     public static Task<UiHost> StartAsync(
         SessionHost host,
         string serverVersion,
         int port,
         string token,
         CancellationToken cancellationToken,
-        Action<IWebHostBuilder>? configure = null)
+        Action<IWebHostBuilder>? configure = null,
+        string? webRoot = null)
         => UiHost.StartAsync(
             new UiHostOptions
             {
                 Port = port,
+                WebRoot = webRoot,
                 Token = token,
                 Status = () => host.Status,
                 Connect = (socket, aborted) =>

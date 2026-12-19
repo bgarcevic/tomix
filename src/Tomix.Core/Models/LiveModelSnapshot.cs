@@ -22,6 +22,10 @@ public sealed class LiveModelSnapshot
 
     public ModelSnapshot Snapshot { get; }
 
+    /// <summary>Finite property values the provider offers for the model root at this version.
+    /// An empty list means the property cannot be changed on this model.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>>? RootPropertyChoices { get; init; }
+
     /// <summary>ID and path lookups, built on first use.</summary>
     public ModelObjectIndex Index => _index.Value;
 }
@@ -38,10 +42,14 @@ public sealed class ModelObjectIndex
     private readonly Dictionary<ObjectId, ModelObject> _byId;
     private readonly Dictionary<string, ObjectId> _byPath;
 
-    private ModelObjectIndex(Dictionary<ObjectId, ModelObject> byId, Dictionary<string, ObjectId> byPath)
+    private readonly Dictionary<ObjectId, List<ModelObject>> _samePath;
+
+    private ModelObjectIndex(Dictionary<ObjectId, ModelObject> byId, Dictionary<string, ObjectId> byPath,
+        Dictionary<ObjectId, List<ModelObject>> samePath)
     {
         _byId = byId;
         _byPath = byPath;
+        _samePath = samePath;
     }
 
     /// <summary>The number of objects that carry an ID.</summary>
@@ -56,7 +64,9 @@ public sealed class ModelObjectIndex
         var byId = new Dictionary<ObjectId, ModelObject>();
         var byPath = new Dictionary<string, ObjectId>(StringComparer.OrdinalIgnoreCase);
 
-        var pending = new Stack<ModelObject>(snapshot.Objects.Reverse());
+        var samePath = new Dictionary<ObjectId, List<ModelObject>>();
+        var pending = new Stack<ModelObject>();
+        pending.Push(snapshot.GetRoot());
         while (pending.TryPop(out var node))
         {
             if (node.Id is { } id)
@@ -64,18 +74,43 @@ public sealed class ModelObjectIndex
                 if (!byId.TryAdd(id, node))
                     throw new ArgumentException($"Object ID {id} appears on both '{byId[id].Path}' and '{node.Path}'.", nameof(snapshot));
 
-                byPath.TryAdd(node.Path, id);
+                if (!byPath.TryAdd(node.Path, id))
+                {
+                    var first = byPath[node.Path];
+                    if (!samePath.TryGetValue(first, out var alternatives))
+                        samePath[first] = alternatives = [];
+                    alternatives.Add(node);
+                }
             }
 
             for (var i = node.Children.Count - 1; i >= 0; i--)
                 pending.Push(node.Children[i]);
         }
 
-        return new ModelObjectIndex(byId, byPath);
+        return new ModelObjectIndex(byId, byPath, samePath);
     }
 
     public bool TryGetObject(ObjectId id, out ModelObject obj)
         => _byId.TryGetValue(id, out obj!);
+
+    /// <summary>Looks up a typed result, including objects with the same path as another kind.</summary>
+    public bool TryGetObject(string path, ModelObjectKind kind, out ModelObject obj)
+    {
+        if (_byPath.TryGetValue(path, out var first))
+        {
+            obj = _byId[first];
+            if (obj.Kind == kind)
+                return true;
+            if (_samePath.TryGetValue(first, out var alternatives) && alternatives.Find(node => node.Kind == kind) is { } other)
+            {
+                obj = other;
+                return true;
+            }
+        }
+
+        obj = null!;
+        return false;
+    }
 
     public bool TryGetPath(ObjectId id, out string path)
     {

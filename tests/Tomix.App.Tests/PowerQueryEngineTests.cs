@@ -110,10 +110,8 @@ public sealed class PowerQueryEngineTests(PowerQueryEngineTests.SharedEngine sha
 
         var error = Assert.Single(result.Errors);
         Assert.NotEmpty(error.Message);
-        Assert.Equal(
-            new PowerQueryEngineError(
-                Enum.Parse<PowerQueryErrorKind>(stage, ignoreCase: true), code, error.Message, line, column, endLine, endColumn),
-            error);
+        Assert.Equal((Enum.Parse<PowerQueryErrorKind>(stage, ignoreCase: true), code, line, column, endLine, endColumn),
+            (error.Kind, error.Code, error.Line, error.Column, error.EndLine, error.EndColumn));
     }
 
     [Fact]

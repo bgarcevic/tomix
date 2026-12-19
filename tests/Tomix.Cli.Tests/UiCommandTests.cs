@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Text.Json.Nodes;
 using Tomix.Cli.Commands;
+using Tomix.Cli.Interactive;
 using Tomix.Cli.Serve;
 using Tomix.Core.Models;
 using Tomix.Provider.Tmdl;
@@ -85,9 +86,7 @@ public sealed class UiCommandTests
             foreach (var option in GlobalOptions.All())
                 root.Options.Add(option);
             root.Subcommands.Add(new UiCommand(
-                Providers,
-                services.State,
-                services.Staging,
+                new SessionOpener(Providers, services.State, services.Staging),
                 TestRoot.Version,
                 (_, _) => new RootCommand(),
                 Registry,

@@ -302,7 +302,9 @@ internal sealed record PowerQueryEngineError(
     int? Line,
     int? Column,
     int? EndLine,
-    int? EndColumn);
+    int? EndColumn,
+    int? Start = null,
+    int? Length = null);
 
 /// <summary><see cref="Text"/> is set when <see cref="Ok"/>; otherwise <see cref="Error"/> is. Formatted text ends with a newline.</summary>
 internal sealed record PowerQueryFormatResult(bool Ok, string? Text, PowerQueryEngineError? Error);
