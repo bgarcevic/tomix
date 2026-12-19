@@ -39,6 +39,8 @@ function createTab(id: number, text: string, name = `Query ${id}`): QueryTab {
 
 export function useQueryTabs() {
     const [tabs, setTabs] = useState<QueryTab[]>(() => [createTab(1, 'EVALUATE\nROW("Result", 1)')]);
+    // A single, window-scoped reference survives the ten-grid history limit.
+    const [pinned, pin] = useState<QueryRun>();
     const [building, setBuilding] = useState(false);
     const [activeId, setActiveId] = useState(1);
     const sequence = useRef(1);
@@ -130,7 +132,7 @@ export function useQueryTabs() {
     }
 
     return {
-        active, tabs, select: setActiveId, add, cycle, close, update, run, building, setBuilding,
+        active, tabs, pinned, pin, select: setActiveId, add, cycle, close, update, run, building, setBuilding,
         cancel: () => requests.current.get(activeId)?.abort(),
         unsaved: tabs.some(tab => tab.text !== tab.savedText),
     };
@@ -183,7 +185,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
     const runLabel = hasSelection ? 'Run selection' : statements.length > 1 ? `Run all (${statements.length})` : 'Run';
     const tabRuns = runs.filter(run => run.tabId == null || run.tabId === active.id);
     const resultPanel = usePanelRef();
-    const hasOutput = !!(active.batch?.length || tabRuns.length || active.running);
+    const hasOutput = !!(active.batch?.length || tabRuns.length || active.running || (active.resultId && active.resultId === workspace.pinned?.id));
     const height = resultsHeight || (hasOutput ? 55 : 22);
     useLayoutEffect(() => {
         if (resultsOpen && !resultsHeight) resultPanel.current?.resize(height + '%');
@@ -377,7 +379,7 @@ export function QueryWorkspace({ panelSettings, workspace, session, status, mode
                     {resultsOpen && <Separator className="panel-divider vertical" aria-label="Resize query results" />}
                     {resultsOpen && <Panel id="results" panelRef={resultPanel} className="query-results-container" minSize={hasOutput ? "135px" : "54px"}>
                         <QueryResults key={active.id} views={active.gridViews} runs={tabRuns} batch={active.batch} selectedId={active.resultId}
-                            target={target}
+                            target={target} pinned={workspace.pinned} pin={workspace.pin}
                             previous={active.previousResults}
                             edited={active.lastRunText !== undefined && active.text !== active.lastRunText}
                             openQuery={query => workspace.add(query)}

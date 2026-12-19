@@ -3167,3 +3167,90 @@ test('quick access runs actions on the highlighted object and preserves the sear
   await page.getByRole('button', { name: 'Model editor', exact: true }).click();
   await page.getByRole('heading', { name: 'Total Sales', exact: true }).waitFor();
 });
+
+test('a pinned result compares across tabs and retained runs by key, independent of filters and column order', async t => {
+  const { page } = await openSample(t, 'qa-fixture');
+  await page.getByLabel('Description', { exact: true }).waitFor();
+  const target = { server: 'localhost:53001', database: 'Sales mirror' };
+  let queries = 0;
+  await page.routeWebSocket(url => url.pathname === '/ws', socket => {
+    const host = socket.connectToServer();
+    const statuses = new Set();
+    socket.onMessage(raw => {
+      const request = JSON.parse(String(raw));
+      if (request.method === 'session.status') statuses.add(request.id);
+      if (request.method !== 'query.run') return host.send(raw);
+      queries++;
+      const data = { ...target, columns: [{ name: 'Customer[City]' }, { name: '[Orders]' }],
+        rows: [['Oslo', 2], ['København', 12], ['Paris', null]], durationMs: 16, truncated: false };
+      if (queries === 2) Object.assign(data, {
+        columns: data.columns.reverse(), rows: [[12, 'København'], [5, 'Oslo'], [8, 'Madrid']], durationMs: 9 });
+      if (queries === 3) Object.assign(data, { truncated: true, rows: [['Paris', 4], ['Paris', 8]] });
+      if (queries === 4) Object.assign(data, { columns: [{ name: '[Amount]' }], rows: [[99]] });
+      if (queries === 5) Object.assign(data, {
+        database: 'Other mirror', rows: [['Oslo', '2'], ['København', 12], ['Paris', null]] });
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { data, version: 0 } }));
+    });
+    host.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (statuses.delete(message.id)) Object.assign(message.result.data, { dataTarget: target, workspace: target });
+      socket.send(JSON.stringify(message));
+    });
+  });
+  await page.reload();
+  const button = name => page.getByRole('button', { name, exact: true });
+  const comparison = page.getByRole('dialog', { name: 'Compare results' });
+  await button('Queries').click();
+  await button('Run query').click();
+  await page.getByRole('cell', { name: 'Oslo', exact: true }).waitFor();
+  await page.getByLabel('Filter results').fill('Oslo');
+  await button('Pin result').click();
+  await button('New query').click();
+  await replaceEditorText(page, page, "EVALUATE VALUES('Customer'[City])");
+  await button('Run query').click();
+  await page.getByRole('cell', { name: 'Madrid', exact: true }).waitFor();
+  await button('Compare results').click();
+  await comparison.getByLabel('Match rows by').selectOption({ label: 'Customer[City]' });
+  for (const label of ['1 changed', '1 added', '1 removed', '1 unchanged']) {
+    await comparison.getByText(label, { exact: true }).waitFor();
+  }
+  const oslo = comparison.getByRole('row').filter({ hasText: 'Oslo' });
+  assert.equal(await oslo.locator('del').textContent(), '2');
+  assert.equal(await oslo.locator('ins').textContent(), '5');
+  await oslo.getByText('+3', { exact: true }).waitFor();
+  await comparison.getByRole('checkbox', { name: 'Show unchanged rows' }).check();
+  await comparison.getByRole('row').filter({ hasText: 'København' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(queries, 2, 'comparison must never re-run DAX');
+  await button('Run query').click();
+  await page.getByText('2 rows · truncated', { exact: true }).waitFor();
+  await button('Compare results').click();
+  await comparison.getByText(/truncated/i).waitFor();
+  await comparison.getByLabel('Match rows by').selectOption({ label: 'Customer[City]' });
+  await comparison.getByText(/duplicate keys/i).waitFor();
+  await button('Close').click();
+  await button('Run query').click();
+  await page.getByRole('cell', { name: '99', exact: true }).waitFor();
+  await button('Compare results').click();
+  await comparison.getByText(/different columns/i).waitFor();
+  await button('Close').click();
+  await replaceEditorText(page, page, Array.from({ length: 11 }, (_, i) => 'EVALUATE { ' + i + ' }').join(';\n'));
+  await button('Run all (11)').click();
+  await button('Result 11').waitFor();
+  assert.equal(queries, 15);
+  await button('Compare results').click();
+  await comparison.getByText(/different connections/i).waitFor();
+  await comparison.getByText('1 changed', { exact: true }).waitFor();
+  await comparison.getByText('2 unchanged', { exact: true }).waitFor();
+  await comparison.getByLabel('Match rows by').selectOption({ label: '[Orders]' });
+  await comparison.getByText(/blank or non-scalar keys/i).waitFor();
+  await button('Close').click();
+  await page.getByLabel('Recent query results').selectOption('1');
+  await button('Unpin result').waitFor();
+  await page.getByRole('tab', { name: 'Query 1', exact: true }).click();
+  assert.equal(await page.getByLabel('Filter results').inputValue(), 'Oslo');
+  await button('Unpin result').click();
+  await page.getByRole('tab', { name: 'Query 2', exact: true }).click();
+  assert.equal(await button('Compare results').count(), 0);
+  assert.equal(await page.locator('option[value="1"]').count(), 0);
+});

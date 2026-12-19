@@ -1118,7 +1118,7 @@ function App() {
                 commandsFor={commandsFor} recentIds={trail.back} log={queryLog} actions={actions()} navigate={select} close={() => setQuick(undefined)}
                 openQuery={item => {
                     if (!leaveBulk()) return;
-                    const run = queryRuns.find(run => run.id === item.id);
+                    const run = queries.pinned?.id === item.id ? queries.pinned : queryRuns.find(run => run.id === item.id);
                     const opened = queries.add(item.query, 'History ' + item.id);
                     if (run) queries.update(opened.id, { batch: [run] });
                     setTab('Queries');

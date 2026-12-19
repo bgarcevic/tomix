@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
-import { Copy, Download, Layers3, Search, SquareArrowOutUpRight } from 'lucide-react';
+import { Columns2, Copy, Download, Layers3, Pin, PinOff, Search, SquareArrowOutUpRight } from 'lucide-react';
 import { copyQuery, exportCsv } from './queryFiles';
+import { CompareResults } from './CompareResults';
 import { ResultTable } from './ResultTable';
 import { TimingSummary } from './QueryTiming';
 import { cellValue, displayRows, origin, serializeRows, type GridView, type GridViews } from './queryData';
@@ -23,7 +24,8 @@ export function ResultGrid({ grid }: { grid: QueryGrid }) {
     );
 }
 
-function ResultView({ run, children, openQuery, status, views }: {
+function ResultView({ run, children, openQuery, status, views, actions }: {
+    actions: React.ReactNode;
     views: GridViews;
     status?: string;
     run: QueryRun;
@@ -68,6 +70,7 @@ function ResultView({ run, children, openQuery, status, views }: {
                 {search ? `${rows.length} of ` : ''}{grid.rows.length} {grid.rows.length === 1 ? 'row' : 'rows'}{grid.truncated && ' · truncated'}
             </span>
             <div className="grid-actions">
+                {actions}
                 <label className="result-filter">
                     <Search size={14} />
                     <input type="search" aria-label="Filter results" placeholder="Filter results"
@@ -100,7 +103,9 @@ function ResultView({ run, children, openQuery, status, views }: {
     </>;
 }
 
-export function QueryResults({ views, runs, batch = [], selectedId, onSelect, running, openQuery, edited, previous, target }: {
+export function QueryResults({ views, runs, batch = [], selectedId, onSelect, running, openQuery, edited, previous, target, pinned, pin }: {
+    pinned?: QueryRun;
+    pin(run?: QueryRun): void;
     target?: DataTarget;
     previous?: boolean;
     views: GridViews;
@@ -112,8 +117,11 @@ export function QueryResults({ views, runs, batch = [], selectedId, onSelect, ru
     running: boolean;
     openQuery(query: string): void;
 }) {
+    // Freeze both sides while a comparison is open, including when an agent finishes a query.
+    const [comparing, setComparing] = useState<QueryRun>();
     const multiple = batch.length > 1;
-    const history = multiple ? runs.filter(entry => !batch.includes(entry)) : runs;
+    const recent = multiple ? runs.filter(entry => !batch.includes(entry)) : runs;
+    const history = pinned && !recent.includes(pinned) && !batch.includes(pinned) ? [pinned, ...recent] : recent;
     const showHistory = batch.length ? history.some(entry => entry !== batch[0]) : history.length > 1;
     const selected = history.find(entry => entry.id === selectedId);
     const run = selected ?? batch.find(entry => entry.id === selectedId) ?? batch[0] ?? runs[0];
@@ -131,14 +139,21 @@ export function QueryResults({ views, runs, batch = [], selectedId, onSelect, ru
                 ))}
             </div>}
             {run ? (
-                <ResultView key={run.id} views={views} run={run} status={status} openQuery={openQuery}>
+                <ResultView key={run.id} views={views} run={run} status={status} openQuery={openQuery}
+                    actions={pinned ? <div className="result-pin">
+                        {pinned !== run && <button aria-label="Compare results" title={'Compare all returned rows with pinned result #' + pinned.id}
+                            onClick={() => setComparing(run)}><Columns2 size={14}/>Compare #{pinned.id}</button>}
+                        <button aria-label="Unpin result" title={'Unpin result #' + pinned.id + ' from this window'}
+                            onClick={() => pin(undefined)}><PinOff size={14}/>{pinned === run && 'Pinned #' + pinned.id}</button>
+                    </div> : <button aria-label="Pin result" title="Keep this result in memory to compare with other runs in this window"
+                        onClick={() => pin(run)}><Pin size={14}/>Pin</button>}>
                     {showHistory && (
                         <select aria-label="Recent query results" value={selected?.id ?? ''}
                             onChange={event => onSelect(Number(event.target.value) || undefined)}>
                             <option value="">{multiple ? 'Current script' : batch.length ? 'This tab’s result' : 'Latest result'}</option>
                             {history.map(entry => (
                                 <option key={entry.id} value={entry.id}>
-                                    #{entry.id} · {entry.client} · {entry.query.trim().replace(/\s+/g, ' ').slice(0, 70)}
+                                    {entry === pinned && 'Pinned '}#{entry.id} · {entry.client} · {entry.query.trim().replace(/\s+/g, ' ').slice(0, 70)}
                                 </option>
                             ))}
                         </select>
@@ -148,10 +163,14 @@ export function QueryResults({ views, runs, batch = [], selectedId, onSelect, ru
                 <>
                     <div className="result-placeholder">
                         <Layers3 size={15}/><h2>Results</h2>
-                        <span>{running ? 'Running query…' : 'Separate queries with a semicolon. Results from agents appear here too.'}</span>
+                        {pinned && !running ? <button className="show-pinned" onClick={() => onSelect(pinned.id)}>
+                            <Pin size={13}/>Show pinned result #{pinned.id}
+                        </button> : <span>{running ? 'Running query…' : 'Separate queries with a semicolon. Results from agents appear here too.'}</span>}
                     </div>
                 </>
             )}
+            {pinned && comparing && <CompareResults pinned={pinned} run={comparing}
+                close={() => setComparing(undefined)} replace={() => { pin(comparing); setComparing(undefined); }} />}
         </section>
     );
 }
