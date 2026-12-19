@@ -24,6 +24,12 @@ export function KeyboardShortcuts({ close }: { close(): void }) {
         ] },
         { title: 'Model editor', rows: [
             ['Back or forward', option + '← / →'],
+            ['Keep object open', 'Double-click'],
+            ...window.tomixModels ? [
+                ['Next object tab', 'Ctrl+Tab'],
+                ['Previous object tab', 'Ctrl+Shift+Tab'],
+            ] : [],
+            ['Close focused object tab', 'Delete'],
             ['Object menu', 'Shift+F10'],
             ['Rename object', 'F2'],
             ['Find a property', 'F4'],

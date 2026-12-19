@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from 'react';
-import { Calculator, Copy, Hash, PencilLine, RefreshCw, SlidersHorizontal, SquareTerminal, Table2, TextCursorInput } from 'lucide-react';
+import { Calculator, Copy, Hash, PencilLine, Pin, RefreshCw, SlidersHorizontal, SquareTerminal, Table2, TextCursorInput } from 'lucide-react';
 import { canInsertReference, previewLimit } from './daxQueries';
 import type { ModelObject } from './session';
 import { moveMenuFocus } from './ToolbarMenu';
@@ -16,7 +16,7 @@ const actions = [
 export type TableAction = (typeof actions)[number]['key'];
 export type TableActionAvailability = Record<TableAction, boolean>;
 
-export type ObjectAction = 'properties' | 'rename' | 'copyPath' | 'copyReference' | 'insert' | 'test' | 'values';
+export type ObjectAction = 'keep' | 'properties' | 'rename' | 'copyPath' | 'copyReference' | 'insert' | 'test' | 'values';
 
 export interface MenuAnchor {
     id: string;
@@ -26,11 +26,12 @@ export interface MenuAnchor {
     above: number;
 }
 
-export function ExplorerMenu({ anchor, object, available, close, perform, onObjectAction, query, hasDraft }: {
+export function ExplorerMenu({ anchor, object, available, close, perform, onObjectAction, query, hasDraft, kept }: {
     anchor: MenuAnchor;
     object: ModelObject;
     query: boolean;
     hasDraft: boolean;
+    kept: boolean;
     onObjectAction(action: ObjectAction, object: ModelObject): void;
     available?: TableActionAvailability;
     close(): void;
@@ -104,6 +105,7 @@ export function ExplorerMenu({ anchor, object, available, close, perform, onObje
         {reference && item('copyReference', 'Copy DAX reference', Copy)}
         {item('copyPath', 'Copy object path', Copy)}
         <hr />
+        {!kept && item('keep', 'Keep open in tab', Pin)}
         {item('properties', 'Show properties', SlidersHorizontal)}
         {reference && item('rename', 'Rename…', PencilLine)}
     </div>;

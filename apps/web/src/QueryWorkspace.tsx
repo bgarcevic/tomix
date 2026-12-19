@@ -2,7 +2,7 @@ import { Group, Panel, Separator, usePanelRef } from 'react-resizable-panels';
 import type { PanelSettings } from './panelPreferences';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { AlignLeft, Check, Timer, ListVideo, Copy, Database, ListPlus, FileCode2, FileDown, History, LoaderCircle, PanelBottom, Play, Plus, Square, X } from 'lucide-react';
-import { Editor, QueryDocument } from './Editor';
+import { Editor, EditorDocument } from './Editor';
 import { queryStatements, statementAt, type QueryStatement } from './queryScript';
 import { copyQuery, saveQueryAs } from './queryFiles';
 import { QueryBuilder } from './QueryBuilder';
@@ -18,7 +18,7 @@ import './query-workspace.css';
 interface QueryTab {
     id: number;
     name: string;
-    document: QueryDocument;
+    document: EditorDocument;
     text: string;
     savedText: string;
     spec?: QuerySpec;
@@ -34,7 +34,7 @@ interface QueryTab {
 }
 
 function createTab(id: number, text: string, name = `Query ${id}`): QueryTab {
-    return { id, name, document: new QueryDocument(), text, savedText: text, maxRows: 1000, gridViews: new WeakMap() };
+    return { id, name, document: new EditorDocument(), text, savedText: text, maxRows: 1000, gridViews: new WeakMap() };
 }
 
 export function useQueryTabs() {

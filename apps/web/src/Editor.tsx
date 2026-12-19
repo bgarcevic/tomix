@@ -184,14 +184,15 @@ function addModelNavigation(instance: monaco.editor.IStandaloneCodeEditor, query
     return { dispose() { hover.dispose(); mouse.dispose(); go.dispose(); } };
 }
 
-// A query tab keeps its model and undo stack when its editor leaves the screen.
-export class QueryDocument {
+// An open tab keeps its model and undo stack when its editor leaves the screen.
+export class EditorDocument {
     private model?: monaco.editor.ITextModel;
     private editor?: monaco.editor.IStandaloneCodeEditor;
     private view?: monaco.editor.ICodeEditorViewState | null;
 
-    attach(editor: monaco.editor.IStandaloneCodeEditor, value: string) {
-        this.model ??= monaco.editor.createModel(value, 'dax');
+    attach(editor: monaco.editor.IStandaloneCodeEditor, value: string, language: string) {
+        this.model ??= monaco.editor.createModel(value, language);
+        if (this.model.getLanguageId() !== language) monaco.editor.setModelLanguage(this.model, language);
         this.editor = editor;
         editor.setModel(this.model);
         if (this.view) editor.restoreViewState(this.view);
@@ -269,7 +270,7 @@ export function Editor({
     objects,
     capabilities,
     queryMode = false,
-    document: queryDocument,
+    document: editorDocument,
     onRun,
     onReveal,
     onSelectionChange,
@@ -284,7 +285,7 @@ export function Editor({
     objects: ModelObject[];
     capabilities: string[];
     queryMode?: boolean;
-    document?: QueryDocument;
+    document?: EditorDocument;
     onRun?(mode: 'selection' | 'all' | 'current'): void;
     onSelectionChange?(selected: boolean): void;
     onReveal?(object?: ModelObject): void;
@@ -307,7 +308,7 @@ export function Editor({
     const hasVocabulary = capabilities.includes('dax.vocabulary');
     useLayoutEffect(() => {
         const instance = (editor.current = monaco.editor.create(container.current!, {
-            ...(queryDocument ? { model: null } : { value, language }),
+            ...(editorDocument ? { model: null } : { value, language }),
             theme: `tomix-${mode}`,
             ariaLabel: label,
             readOnly,
@@ -331,7 +332,7 @@ export function Editor({
             acceptSuggestionOnEnter: 'smart',
             wordBasedSuggestions: 'off',
         }));
-        queryDocument?.attach(instance, value);
+        editorDocument?.attach(instance, value, language);
         const navigation = language === 'dax' && reveal.current
             ? addModelNavigation(instance, queryMode, () => completions.current, object => reveal.current?.(object)) : null;
         const selectionChanged = () => {
@@ -374,19 +375,19 @@ export function Editor({
             if (runAll) runAll.dispose();
             if (runCurrent) runCurrent.dispose();
             redo.dispose();
-            queryDocument?.detach(instance);
+            editorDocument?.detach(instance);
             instance.dispose();
             editor.current = null;
         };
-    }, [label, language, queryDocument, queryMode, onSelectionChange]);
+    }, [label, language, editorDocument, queryMode, onSelectionChange]);
     useLayoutEffect(() => {
         monaco.editor.setTheme(`tomix-${mode}`);
     }, [mode]);
     useEffect(() => {
         // Query tabs own their Monaco model. Replaying a render's text during fast
         // typing can overwrite a newer keystroke and reset the caret and undo stack.
-        if (!queryDocument && editor.current && editor.current.getValue() !== value) editor.current.setValue(value);
-    }, [value, queryDocument]);
+        if (!queryMode && editor.current && editor.current.getValue() !== value) editor.current.setValue(value);
+    }, [value, editorDocument, queryMode]);
     useEffect(() => {
         editor.current?.updateOptions({ readOnly });
     }, [readOnly]);
@@ -409,7 +410,7 @@ export function Editor({
             active = false;
             provider.dispose();
         };
-    }, [label, language, session, hasVocabulary, queryMode, queryDocument]);
+    }, [label, language, session, hasVocabulary, queryMode, editorDocument]);
     useEffect(() => {
         const model = editor.current?.getModel();
         if (!model || !session || !canFormat || readOnly) return;
@@ -447,7 +448,7 @@ export function Editor({
             lifetime.abort();
             provider.dispose();
         };
-    }, [label, language, session, canFormat, readOnly, queryDocument, queryMode]);
+    }, [label, language, session, canFormat, readOnly, editorDocument, queryMode]);
     useEffect(() => {
         const model = editor.current?.getModel();
         setLintMessage('');
@@ -487,7 +488,7 @@ export function Editor({
             request.abort();
             if (!model.isDisposed()) monaco.editor.setModelMarkers(model, 'tomix', []);
         };
-    }, [label, language, session, canLint, value, queryDocument, queryMode]);
+    }, [label, language, session, canLint, value, editorDocument, queryMode]);
     const format = () => {
         const instance = editor.current;
         instance?.focus();
@@ -497,25 +498,25 @@ export function Editor({
         <>
             <div className="monaco-host" ref={container}
                 onDragOverCapture={event => {
-                    if (!queryDocument || !event.dataTransfer.types.includes(daxDragType)) return;
+                    if (!editorDocument || !event.dataTransfer.types.includes(daxDragType)) return;
                     event.preventDefault();
                     event.stopPropagation();
                     event.dataTransfer.dropEffect = 'copy';
                 }}
                 onDropCapture={event => {
-                    if (!queryDocument || !event.dataTransfer.types.includes(daxDragType)) return;
+                    if (!editorDocument || !event.dataTransfer.types.includes(daxDragType)) return;
                     event.preventDefault();
                     event.stopPropagation();
                     const id = event.dataTransfer.getData(daxDragType);
                     const object = objects.find(candidate => candidate.id === id);
                     const text = object && daxReference(object, objects);
                     const target = editor.current?.getTargetAtClientPoint(event.clientX, event.clientY);
-                    if (text && target?.position) queryDocument.insert(text, target.position);
+                    if (text && target?.position) editorDocument.insert(text, target.position);
                 }} />
             {activeLanguage && (
                 <div className="formula-tools">
                     <span role="status">{formatError || lintMessage}</span>
-                    {!queryDocument && <button type="button" disabled={readOnly || !canFormat || !value.trim()} onClick={format}>
+                    {!queryMode && <button type="button" disabled={readOnly || !canFormat || !value.trim()} onClick={format}>
                         Format document
                     </button>}
                 </div>

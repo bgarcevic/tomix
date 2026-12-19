@@ -6,6 +6,7 @@ import {
     ArrowLeft,
     ArrowRight,
     Braces,
+    Pin,
     ListChecks,
     Check,
     ChevronRight,
@@ -42,6 +43,7 @@ import { ModelChecks } from './ModelChecks';
 import { WorkspaceMode } from './WorkspaceMode';
 import { DeployModel } from './DeployModel';
 import { Editor } from './Editor';
+import { ObjectTabs, useObjectTabs } from './ObjectTabs';
 import { PanelToggle, WorkspacePanels } from './WorkspacePanels';
 import { usePanelPreferences } from './panelPreferences';
 import { Explorer, ObjectIcon } from './Explorer';
@@ -130,6 +132,7 @@ function App() {
     const [revision, setRevision] = useState(0);
     const selected = model.root && model.root.id === selection?.id ? model.root :
         model.objects.find((o) => o.id === selection?.id) || selection;
+    const objectTabs = useObjectTabs(model.objects, model.root, selected);
     const inspectingModel = selected?.type === 'Model';
     const dataSource = JSON.stringify([status?.model, status?.database, status?.workspace, status?.dataTarget]);
     const bulkMeasures = model.objects.filter((o) => bulkIds.has(o.id));
@@ -337,6 +340,7 @@ function App() {
             detail.id !== selected.id
         )
             return;
+        objectTabs.keep(selected);
         editDraft(selected, properties, field, value);
     }
     async function act(work: () => Promise<void>) {
@@ -427,6 +431,12 @@ function App() {
                 event.preventDefault();
                 event.stopPropagation();
                 if (!event.repeat) newQuery();
+                return;
+            }
+            if (tab === 'Model' && !bulk && objectTabs.tabs.length > 1 && key === 'tab' && event.ctrlKey && !event.metaKey) {
+                event.preventDefault();
+                event.stopPropagation();
+                select(objectTabs.adjacent(event.shiftKey ? -1 : 1));
                 return;
             }
             if (tab === 'Queries' && key === 'tab' && event.ctrlKey && !event.metaKey) {
@@ -628,7 +638,9 @@ function App() {
     function onObjectAction(action: ObjectAction, object: ModelObject) {
         if (readonly) return;
         const reference = daxReference(object, model.objects);
-        if (action === 'properties' || action === 'rename') showProperties(object, action === 'rename' ? 'name' : 'filter');
+        if (action === 'keep') {
+            if (select(object)) objectTabs.keep(object);
+        } else if (action === 'properties' || action === 'rename') showProperties(object, action === 'rename' ? 'name' : 'filter');
         else if (action === 'test') testMeasure(object);
         else if (action === 'values' && reference && leaveBulk()) {
             queries.add(distinctQuery(reference), object.name + ' · Values');
@@ -844,6 +856,7 @@ function App() {
                     selected={selected}
                     select={select}
                     drafts={drafts}
+                    kept={objectTabs.kept}
                     onObjectAction={onObjectAction}
                     tableActions={tableActions}
                     onTableAction={onTableAction}
@@ -868,7 +881,9 @@ function App() {
                 )}
                 {tab === 'Model' && !bulk && (
                     <>
-                        <div key={selected?.id} className={'sheet model-sheet' + (column ? ' column-sheet' : '')}>
+                        {objectTabs.visible && <ObjectTabs workspace={objectTabs} drafts={drafts} select={select} disabled={readonly} />}
+                        <div key={selected?.id} id="model-object" role={objectTabs.visible ? 'tabpanel' : undefined}
+                            aria-label={objectTabs.visible ? selected?.name : undefined} className={'sheet model-sheet' + (column ? ' column-sheet' : '')}>
                             {selected ? (
                                 <>
                                     <div className="breadcrumb">
@@ -897,6 +912,9 @@ function App() {
                                             <ObjectIcon type={selected.type} size={24} />
                                         </div>
                                         <h1>{inspectingModel ? 'Properties' : selected.name}</h1>
+                                        {!objectTabs.visible && <button className="keep-tab" disabled={readonly}
+                                            aria-label={'Keep open ' + selected.name} title="Keep open in a tab"
+                                            onClick={() => objectTabs.keep(selected)}><Pin size={16}/></button>}
                                     </div>
                                     {conflict && draft && properties &&
                                         <DraftConflicts draft={draft} live={properties} disabled={readonly} resolve={resolveField} />}
@@ -916,6 +934,7 @@ function App() {
                                             {values ? (
                                                 <Editor
                                                     key={selected.id}
+                                                    document={objectTabs.document}
                                                     onReveal={reveal}
                                                     session={session}
                                                     capabilities={capabilities}

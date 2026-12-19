@@ -76,6 +76,7 @@ export function Explorer({
     onTableAction,
     onObjectAction,
     drafts,
+    kept,
     newObject,
     disabled,
     bulkIds,
@@ -88,6 +89,7 @@ export function Explorer({
     selected?: ModelObject;
     select(o: ModelObject): void;
     tableActions(table: ModelObject): TableActionAvailability;
+    kept(id: string): boolean;
     drafts: ReadonlyMap<string, unknown>;
     onObjectAction(action: ObjectAction, object: ModelObject): void;
     onTableAction(action: TableAction, table: ModelObject): void;
@@ -314,6 +316,7 @@ export function Explorer({
                 }}
                 onClick={event => {
                     if (selectable && (event.metaKey || event.ctrlKey)) toggleMeasure(o);
+                    else if (event.detail === 2) onObjectAction('keep', o);
                     else select(o);
                 }}>
                 <ObjectIcon type={o.type} size={table ? 16 : 15} />
@@ -454,7 +457,7 @@ export function Explorer({
                     </>
                 )}
             </div>
-            {menu && menuObject && !disabled && <ExplorerMenu anchor={menu} object={menuObject} hasDraft={drafts.has(menuObject.id)}
+            {menu && menuObject && !disabled && <ExplorerMenu anchor={menu} kept={kept(menuObject.id)} object={menuObject} hasDraft={drafts.has(menuObject.id)}
                 available={menuObject.type === 'Table' ? tableActions(menuObject) : undefined}
                 query={!!insertReference} onObjectAction={onObjectAction} close={closeMenu} perform={onTableAction} />}
         </aside>
