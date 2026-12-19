@@ -12,6 +12,11 @@ and the API surface that major versions protect.
 
 ### Added
 
+- Double-click an object to keep its tab open. Editing keeps it open too.
+  Revert individual fields and open object actions directly from **Quick access**.
+  Review the save destination and compare expression changes line by line.
+- Pin one query result and compare it with another by row position or unique
+  key, including results in other tabs. Comparison uses the returned grids locally.
 - Unapplied desktop drafts stay available as you navigate. Review drafts together,
   apply them as one undo step and resolve individual fields changed by another client.
 - The desktop explorer can group fields by display folder and filter by type

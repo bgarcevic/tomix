@@ -13,6 +13,9 @@ a live server or a workspace mirror with the corresponding tables and data.
 2. Open **Quick access** with **Ctrl+P** (**⌘P** on Mac). Type `sales total`
    and select **Total Sales**. The path distinguishes objects with similar names.
    Use **Tab** to switch between objects, actions and query history.
+   For commands on the highlighted object, press **Ctrl+K** (**⌘K** on Mac)
+   or choose **⋯**. Type part of a command, then press **Enter**.
+   **Esc** returns to the previous search and selection.
 3. In **Explorer options**, filter on object type or visibility. Turn on
    **Group by display folder** and **Show data types** to inspect a large model.
    Click the grip beside a panel title to swap sides, or drag a divider to resize.
@@ -24,6 +27,19 @@ The welcome screen remembers up to eight successfully opened local paths in
 your desktop profile. **Clear list** removes the entries. Turning off
 **Remember local models** clears them and stops recording new paths.
 Remote connections are excluded from this list.
+
+## Keep related objects open
+
+Double-click **Total Sales** in the explorer, or choose **Keep open in tab**
+from its menu. Single-click another field to preview it. The next field
+replaces that italic preview. Editing or double-clicking keeps it open.
+Switch tabs with **Ctrl+Tab** and **Ctrl+Shift+Tab**. Each open expression
+keeps its cursor and text undo history. Closing a tab leaves any draft in
+**Changes**. Closing the model ends the window's editing session.
+
+An edited property has a **Revert** arrow beside its label. Use it to restore
+just that field from the shared session. **Revert** above the expression works
+the same way. **Discard draft** removes every private edit on that object.
 
 ## Try a measure before saving
 
@@ -40,7 +56,11 @@ for that statement. Any other objects referenced by the query come from the
 saved server model. Private changes to other measures are excluded.
 
 Go back to **Model editor** and change a second object's description.
-**Review & save** lets you inspect both drafts together.
+**Review & save** shows the local or server destination and any mirror.
+Check both drafts together. Choose **Full comparison** beside an expression or
+long text field to see exactly what changed. The arrows jump between changes.
+The same comparison is available under **Property changes** for edits applied
+from this window.
 
 | Action | Who sees it | What changes |
 | --- | --- | --- |
@@ -56,7 +76,7 @@ include them. Click a finding to open the object.
 
 **Ctrl+S** (**⌘S** on Mac) saves the model, including an eligible current draft.
 With multiple drafts or a draft on another object it takes you to **Changes**
-for review first. Use **Save query as…** to keep a `.dax` file.
+for review first. Use **Save as…** on the query toolbar to keep a `.dax` file.
 
 ## Build and run a script
 
@@ -116,6 +136,24 @@ needs its own definitions. **Run options** sets a per-tab limit of 100, 500,
   size. Click a matched object to inspect it. **Stop waiting** closes the
   report while the server may still finish its work.
 
+## Compare two query runs
+
+1. On the first result, choose **Pin**. Run an edited query, open a result
+   from history or switch to another query tab in the same window.
+2. Choose **Compare** beside the result filter. Check the two targets and
+   query texts. The comparison uses all returned rows in their original order,
+   even when the grid has a filter or sort. It sends no requests to the server.
+3. For a breakdown by country, set **Match rows by** to the country column.
+   This pairs countries even if the order changes. Use a unique column with
+   no blank keys. Row position works for a single total or a stable sort.
+4. Review changed values and numeric differences, then check rows that were
+   added or removed. Both results need the same column names, in any order.
+   With truncated results, a missing row may be outside the returned sample.
+
+One pinned result stays in memory across tabs and beyond the ten recent
+grids. **Pin current result** replaces it. Use **Unpin result** to release
+the pin. Closing the model clears the window's results.
+
 ## Keyboard shortcuts
 
 Press **?** outside a text field or choose **Help → Keyboard Shortcuts**
@@ -124,6 +162,7 @@ to search all shortcuts. Function keys may require **Fn** on a Mac.
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
 | Find an action | ⇧⌘P | Ctrl+Shift+P |
+| Actions on a Quick access result | ⌘K | Ctrl+K |
 | Search the explorer | ⌘K | Ctrl+K |
 | Toggle the explorer | ⇧⌘S | Ctrl+Shift+S |
 | Rename an object or focused query tab | F2 | F2 |
@@ -132,7 +171,7 @@ to search all shortcuts. Function keys may require **Fn** on a Mac.
 | Check model | ⇧⌘M | Ctrl+Shift+M |
 | Open a DAX file | ⇧⌘O | Ctrl+Shift+O |
 | Create a query tab | ⌘T | Ctrl+T |
-| Next or previous query tab | Ctrl+Tab or Ctrl+Shift+Tab | Ctrl+Tab or Ctrl+Shift+Tab |
+| Next or previous object or query tab | Ctrl+Tab or Ctrl+Shift+Tab | Ctrl+Tab or Ctrl+Shift+Tab |
 | Run selection or script | ⌘Enter | Ctrl+Enter |
 | Run only the statement at the cursor | ⌥⌘Enter | Ctrl+Alt+Enter |
 | Run the entire script | ⇧⌘Enter | Ctrl+Shift+Enter |

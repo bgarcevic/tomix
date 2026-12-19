@@ -101,9 +101,14 @@ The query workspace draws on the DAX Studio documentation for
 [model metrics](https://daxstudio.org/docs/features/model-metrics/) and
 [server timings](https://daxstudio.org/docs/features/traces/server-timings-trace/).
 
+Additional design references include [Linear's visual hierarchy](https://linear.app/now/how-we-redesigned-the-linear-ui),
+[VS Code's preview tabs](https://code.visualstudio.com/docs/editing/getting-started/userinterface),
+[Raycast's action panel](https://manual.raycast.com/action-panel) and
+[DataGrip's query result comparison](https://www.jetbrains.com/help/datagrip/viewing-query-results.html).
+
 These desktop features are Tomix implementations. They use Tomix's own session
 protocol, DAX tools and provider adapters. No source files, binaries, icons or
-other assets from either application were imported for these features.
+other assets from these applications were imported for these features.
 [DAX Studio](https://daxstudio.org/docs/license/) has its own Microsoft Reciprocal
 License. Tomix is an independent project with no affiliation to DAX Studio.
 

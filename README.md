@@ -119,11 +119,13 @@ the dropdowns. Local files list known levels for their model type. A live
 connection shows the current level and the upgrades advertised by its server.
 You can also edit settings such as culture and parallelism.
 The culture and collation of a populated live database appear as read-only.
-Move between objects without losing your private drafts. Use **Review & save**
+Double-click an object to keep it open, then single-click others to preview them.
+Switch tabs with **Ctrl+Tab**. Use **Revert** on an edited property to restore
+just that field. Closing a tab preserves private drafts. Use **Review & save**
 to compare values, resolve conflicts and apply several drafts in one undo step.
 **Model → Check model** checks the shared session for DAX and best practice
 findings. Apply your drafts to include them.
-Use **Ctrl+Space** for completions, **Format document** to format the current draft, and
+Use **Ctrl+Space** for completions, **Format** to format the current draft, and
 the inline syntax diagnostics to find errors as you type. In DAX and M, typing
 `(` inserts `()` with the cursor inside. Typing `)` steps over the closing
 parenthesis, and Backspace removes an empty pair. Select text and type an opening
@@ -133,7 +135,7 @@ Linux to toggle line comments. Review and undo edits before saving.
 Open **Queries** and use **+** for a new DAX query tab. Each tab keeps its text,
 cursor, undo history, and results when you switch tabs or return to **Model editor**.
 The toolbar lets you run or cancel a query, copy its text, format DAX, and export
-a `.dax` file with **Save query as…**. Use **Build query** to choose columns,
+a `.dax` file with **Save as…**. Use **Build query** to choose columns,
 measures and filters. Separate statements with a semicolon for multiple result
 grids. **Run options** sets the row limit or runs one statement with optional
 server timings. Sort, filter, select or export the returned rows. For a breakdown
@@ -159,9 +161,12 @@ An agent using `tx mcp` can join the same model with `session_open` and call
 `query_run` against its saved remote model or workspace mirror. Open **Queries**
 to see who ran each query, its text and its results. **History** searches up to
 100 recent queries in memory. The window keeps ten recent grids plus each open
-tab's latest script results. Incoming results preserve the query you are editing.
+tab's latest script results. **Pin** keeps one grid for comparison across tabs.
+Use **Compare** to match rows by position or by a unique column. Incoming
+results preserve the query you are editing.
 
-In the explorer, right-click a table, open its **⋯** menu, or focus the table
+In **Quick access**, press **Ctrl+K** (**⌘K** on Mac) for actions on the highlighted
+object. In the explorer, right-click a table, open its **⋯** menu, or focus the table
 and press **Shift+F10**. **New measure** starts a measure in that table.
 With a primary server or workspace mirror connected, **Preview data** shows up
 to 100 saved rows while keeping your place in the editor. **Refresh table**
