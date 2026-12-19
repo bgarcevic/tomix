@@ -2870,3 +2870,20 @@ test('run options cap rows per tab, time one statement on demand and flag result
   assert.equal(queries[3].params.maxRows, 1000);
   assert.equal(await timings.count(), 0);
 });
+
+test('clearing an explorer search reveals the selected field in the expanded tree on a small screen', async t => {
+  const { page } = await openSample(t, 'qa-fixture');
+  await page.setViewportSize({ width: 800, height: 540 });
+  await page.getByLabel('Name', { exact: true }).waitFor();
+  const search = page.getByLabel('Search objects', { exact: true });
+  await search.fill('Sales vs Target');
+  await search.press('Enter');
+  await page.getByRole('heading', { name: 'Sales vs Target', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Clear search', exact: true }).click();
+  await page.waitForFunction(() => {
+    const tree = document.querySelector('.tree-scroll')?.getBoundingClientRect();
+    const item = document.querySelector('.tree-scroll .selected')?.getBoundingClientRect();
+    return tree && item && item.top >= tree.top - 1 && item.bottom <= tree.bottom + 1;
+  }, null, { timeout: 2500 });
+  assert.equal(await page.locator('.topbar').evaluate(el => el.scrollWidth > el.clientWidth), false);
+});

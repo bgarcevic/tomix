@@ -200,7 +200,13 @@ export function Explorer({
     useEffect(() => {
         setLimit(200);
         if (tree.current) tree.current.scrollTop = 0;
-    }, [search, visibility, type]);
+        // A selected search result can be far down the tree once filtering ends.
+        // Wait for the expanded ancestors to render before restoring its position.
+        if (!filtering) {
+            const frame = requestAnimationFrame(() => tree.current?.querySelector('.selected')?.scrollIntoView({ block: 'nearest' }));
+            return () => cancelAnimationFrame(frame);
+        }
+    }, [search, visibility, type, filtering]);
 
     function moveFocus(event: React.KeyboardEvent, fromInput = false) {
         if (event.defaultPrevented || !tree.current || event.altKey || event.metaKey || event.ctrlKey) return;
