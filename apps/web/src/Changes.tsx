@@ -1,5 +1,5 @@
 import { Check, History, Redo2, Save, Undo2 } from 'lucide-react';
-import { validDraft } from './drafts';
+import { type AppliedDraft, validDraft } from './drafts';
 import { changedKeys, propertyLabel, type Draft, type Values } from './properties';
 import type { Change, HistoryStep, Status, Snapshot, ModelObject } from './session';
 
@@ -66,7 +66,7 @@ export function Changes({
     model: Snapshot;
     select(object: ModelObject): void;
     steps: HistoryStep[];
-    appliedDrafts: Record<string, Draft[]>;
+    appliedDrafts: Record<string, AppliedDraft[]>;
     events: Record<string, Change[]>;
     drafts: Draft[];
     conflicts: ReadonlySet<string>;
@@ -166,6 +166,7 @@ export function Changes({
                                             {appliedDrafts[step.transaction].map(item => (
                                                 <article key={item.object.id}>
                                                     {appliedDrafts[step.transaction].length > 1 && <strong>{item.object.path}</strong>}
+                                                    {item.submittedOnly && <small>Submitted values before automatic reference updates</small>}
                                                     <PropertyDiff draft={item} />
                                                 </article>
                                             ))}

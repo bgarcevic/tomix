@@ -87,22 +87,61 @@ export function validDraft({ object, values }: Draft) {
         (object.type !== 'Measure' || !!values.expression?.trim());
 }
 
-// Compare and write inside one shared-session lease. Re-read each object immediately
-// before setting it because an earlier rename may also affect a dependent expression.
+// Apply expressions before renames in a group. The session's rename fixup must
+// rewrite the new formulas, otherwise our own change looks like a concurrent edit.
+// Keep a single object's normal combined set and the group's single undo step.
+function draftWrites(items: Draft[]) {
+    const edits = items.map(draft => ({ draft, keys: changedKeys(draft) }));
+    if (items.length < 2) return edits;
+    return [
+        ...edits.map(({ draft, keys }) => ({ draft, keys: keys.filter(k => k !== 'name') })),
+        // Object IDs resolve against published paths until commit. Rename
+        // children before their parent so those paths remain addressable.
+        ...edits.filter(({ keys }) => keys.includes('name'))
+            .sort((a, b) => b.draft.object.path.length - a.draft.object.path.length)
+            .map(({ draft }) => ({ draft, keys: ['name'] })),
+    ].filter(({ keys }) => keys.length);
+}
+
+function fields(values: Values, keys: string[]): Values {
+    return Object.fromEntries(keys.map(key => [key, values[key]]));
+}
+
+export type AppliedDraft = Draft & { submittedOnly?: boolean };
+
+// Renames can rewrite a dependent expression. Read its final value using the
+// newly published IDs, without confusing a later client's edit with our own.
+async function historyDiff(session: LiveSession, items: Draft[], version: number) {
+    const renamed = items.length > 1 && items.some(item => changedKeys(item).includes('name'));
+    const applied: AppliedDraft[] = [];
+    for (const draft of items) {
+        const { id, type } = draft.object;
+        const keys = changedKeys(draft);
+        const item: AppliedDraft = { object: draft.object, base: fields(draft.base, keys), values: fields(draft.values, keys) };
+        if (renamed && keys.some(key => /expression/i.test(key))) {
+            const latest = await session.readVersioned<Detail>('object.get', { id, type, editable: true }).catch(() => undefined);
+            if (latest && latest.version === version) item.values = fields(valuesOf(latest.data), keys);
+            else item.submittedOnly = true;
+        }
+        applied.push(item);
+    }
+    return applied;
+}
+
 export async function applyDrafts(session: LiveSession, items: Draft[]) {
     const label = items.length === 1 ? 'Edit ' + items[0].object.name : `Edit ${items.length} objects`;
     await session.call('transaction.begin', { label });
+    let commit;
     try {
-        for (const draft of items) {
+        // Compare each pending field under the same lease immediately before writing it.
+        for (const { draft, keys } of draftWrites(items)) {
             const { id, type, path } = draft.object;
             const live = valuesOf(await session.call<Detail>('object.get', { id, type, editable: true }));
-            if (conflicting(draft, live))
+            if (conflicting(draft, live, keys))
                 throw new Error(`${path} changed in the session. Review the conflicting fields before applying your draft.`);
-            const set = Object.fromEntries(changedKeys(draft).map(k => [k, draft.values[k]]));
-            await session.call('object.set', { id, type, set });
+            await session.call('object.set', { id, type, set: fields(draft.values, keys) });
         }
-        const committed = await session.call<{ transaction: string }>('transaction.commit');
-        return committed.transaction;
+        commit = await session.readVersioned<{ transaction: string }>('transaction.commit');
     } catch (reason) {
         try {
             await session.call('transaction.rollback');
@@ -112,4 +151,5 @@ export async function applyDrafts(session: LiveSession, items: Draft[]) {
         }
         throw reason;
     }
+    return { transaction: commit.data.transaction, applied: await historyDiff(session, items, commit.version) };
 }

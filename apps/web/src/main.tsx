@@ -28,7 +28,7 @@ import {
 import { CreateObject, objectLabel, type CreateInput } from './CreateObject';
 import { BulkPanel } from './BulkPanel';
 import { Changes, DraftConflicts } from './Changes';
-import { applyDrafts, useDrafts, useReviewConflicts, validDraft } from './drafts';
+import { type AppliedDraft, applyDrafts, useDrafts, useReviewConflicts, validDraft } from './drafts';
 import { QueryWorkspace, useQueryTabs } from './QueryWorkspace';
 import { canRefresh, RefreshButton, RefreshReview, useDataRefresh } from './DataRefresh';
 import { RefreshLog, RefreshLogButton } from './RefreshLog';
@@ -117,7 +117,7 @@ function App() {
     const [notice, setNotice] = useState('');
     const [deploymentWarning, setDeploymentWarning] = useState('');
     const [configuringWorkspace, setConfiguringWorkspace] = useState(false);
-    const [appliedDrafts, setAppliedDrafts] = useState<Record<string, Draft[]>>({});
+    const [appliedDrafts, setAppliedDrafts] = useState<Record<string, AppliedDraft[]>>({});
     const lastSession = useRef(session);
     if (session) lastSession.current = session;
     const [dialog, setDialog] = useState<'new' | 'delete' | 'reload' | 'overwrite' | null>(null);
@@ -357,8 +357,8 @@ function App() {
     async function apply(items: Draft[], saveAfterApply = false) {
         if (!session || !items.length) return;
         await act(async () => {
-            const transaction = await applyDrafts(session, items);
-            setAppliedDrafts(previous => ({ ...previous, [transaction]: items }));
+            const { transaction, applied } = await applyDrafts(session, items);
+            setAppliedDrafts(previous => ({ ...previous, [transaction]: applied }));
             removeDrafts(items);
             setRevision((v) => v + 1);
             if (saveAfterApply) await persistModel();

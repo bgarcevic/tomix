@@ -26,8 +26,8 @@ export function valuesOf(detail: Detail): Values {
 export function changedKeys(draft: Draft): string[] {
     return Object.keys(draft.values).filter((key) => draft.base[key] !== draft.values[key]);
 }
-export function conflicting(draft: Draft, live: Values): boolean {
-    return changedKeys(draft).some((key) => draft.base[key] !== live[key]);
+export function conflicting(draft: Draft, live: Values, keys = changedKeys(draft)): boolean {
+    return keys.some((key) => draft.base[key] !== live[key]);
 }
 
 export function expressionField(detail: Detail) {
