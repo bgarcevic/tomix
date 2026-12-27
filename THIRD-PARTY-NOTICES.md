@@ -124,8 +124,8 @@ License. Tomix is an independent project with no affiliation to DAX Studio.
 | Microsoft.AnalysisServices.AdomdClient | 19.120.4 | [Microsoft Software License Terms](https://go.microsoft.com/fwlink/?linkid=852895) | Copyright (c) Microsoft Corporation — <https://www.nuget.org/packages/Microsoft.AnalysisServices.AdomdClient> |
 | Spectre.Console / Spectre.Console.Ansi | 0.57.2 | MIT | Copyright (c) Patrik Svensson, Phil Scott, Nils Andresen, Cédric Luthi — <https://github.com/spectreconsole/spectre.console> |
 | System.CommandLine | 3.0.1 | MIT | Copyright (c) .NET Foundation — <https://github.com/dotnet/command-line-api> |
-| Microsoft.Identity.Client (MSAL) | 4.93.0 | MIT | Copyright (c) Microsoft Corporation — <https://github.com/AzureAD/microsoft-authentication-library-for-dotnet> |
-| Microsoft.Identity.Client.Extensions.Msal | 4.93.0 | MIT | Copyright (c) Microsoft Corporation — (same project as above) |
+| Microsoft.Identity.Client (MSAL) | 4.94.0 | MIT | Copyright (c) Microsoft Corporation — <https://github.com/AzureAD/microsoft-authentication-library-for-dotnet> |
+| Microsoft.Identity.Client.Extensions.Msal | 4.94.0 | MIT | Copyright (c) Microsoft Corporation — (same project as above) |
 | Microsoft.Identity.Client.Broker | 4.83.3 | MIT | Copyright (c) Microsoft Corporation |
 | Microsoft.Identity.Client.NativeInterop | 0.20.4 | MIT | Copyright (c) Microsoft Corporation |
 | Microsoft.IdentityModel.Abstractions | 8.14.0 | MIT | Copyright (c) Microsoft Corporation |
