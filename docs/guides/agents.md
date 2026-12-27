@@ -89,6 +89,11 @@ its checks pass, since git and undo can take it back, and to ask you before savi
 server or Power BI Desktop. See [`mcp`](../commands/modify.md#mcp-give-ai-agents-a-session-as-tools)
 for the tools and options.
 
+In the desktop editor, open a server model or enable workspace mode for a local model.
+Ask the agent to join that same session and call `query_run`, for example with
+`{"query":"EVALUATE ROW(\"value\", 1)","maxRows":10}`. The desktop receives the query
+and a preview of up to 1,000 rows. DAX uses the definition saved on the server or mirror.
+
 ## What the skill tells the agent
 
 - Use `--output-format json` when it needs exact values or parses output, and plain text

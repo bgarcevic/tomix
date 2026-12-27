@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using Microsoft.AnalysisServices;
 using Microsoft.AnalysisServices.Tabular;
 using Tomix.Core.Models;
 using SystemTextJson = System.Text.Json.JsonSerializer;
@@ -138,7 +139,8 @@ public static class TomModelRefresher
         ModelRefreshRequest request,
         IProgress<RefreshProgress>? progress,
         TextWriter? traceWriter,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeModelTableFallback = true)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var sw = Stopwatch.StartNew();
@@ -152,7 +154,11 @@ public static class TomModelRefresher
 
         // The known table list lets the trace sink map child-object events (hierarchies,
         // relationships, columns) back to their parent table by matching names in TextData.
-        var knownTables = (request.Tables ?? database.Model.Tables.Select(t => t.Name)).ToList();
+        // A dirty live catalog may contain renamed tables that do not exist on the server.
+        // Without saved names the sink can still attribute a typed child path from the trace.
+        var knownTables = request.Tables ?? (includeModelTableFallback
+            ? database.Model.Tables.Select(t => t.Name).ToList()
+            : request.Partitions?.Select(p => p.Table).Distinct(StringComparer.Ordinal).ToList() ?? []);
         // Always attach the trace sink: even when the live display is suppressed (piped stdout,
         // --no-progress, JSON/CSV output) we still want per-table durations in the final summary.
         using var traceSink = RefreshTraceSink.Attach(server, knownTables, progress, traceWriter)
@@ -160,7 +166,8 @@ public static class TomModelRefresher
 
         // server.Execute is synchronous; ProgressReport events arrive on the trace's own thread
         // while it runs (and, on Power BI / Fabric, in batches that can trail it by seconds).
-        var results = await Task.Run(() => server.Execute(tmsl), cancellationToken).ConfigureAwait(false);
+        var results = await Task.Run(() => ExecuteCommand(() => server.Execute(tmsl), server.CancelCommand,
+            progress, cancellationToken), cancellationToken).ConfigureAwait(false);
         sw.Stop();
 
         // AMO's Execute returns a result collection that may contain errors/warnings even
@@ -179,7 +186,7 @@ public static class TomModelRefresher
         {
             // The trace lags the refresh on Power BI / Fabric; let it deliver the commit before
             // summarizing. Not on failure: a failed refresh never commits.
-            traceSink?.WaitForCommit(TraceDrainTimeout);
+            traceSink?.WaitForCommit(TraceDrainTimeout, cancellationToken);
         }
 
         if (serverErrors.Count > 0)
@@ -196,10 +203,69 @@ public static class TomModelRefresher
         // server-side restriction), still list the in-scope tables so the summary is useful.
         var tables = MergeTableResults(
             traceSink?.BuildTableResults(),
-            BuildTableResultsFromRequest(database, request));
+            BuildTableResultsFromRequest(database, request, includeModelTableFallback));
 
         var totals = Aggregate(tables);
         return new ModelRefreshResult(server.Name, dbName, type, sw.ElapsedMilliseconds, tables, totals, traceSink?.BuildPhases());
+    }
+
+    internal static XmlaResultCollection ExecuteCommand(Func<XmlaResultCollection> execute, System.Action cancel,
+        IProgress<RefreshProgress>? progress, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // AMO sends CancelCommand over a temporary connection targeting this session.
+        // Dispose the registration before another command can borrow the live connection.
+        using var registration = cancellationToken.Register(() =>
+        {
+            try { cancel(); }
+            catch (Exception ex)
+            {
+                // A failed cancel request does not settle the refresh. Keep awaiting Execute.
+                progress?.Report(new RefreshProgress(null, null,
+                    $"Could not send cancellation. Waiting for the refresh outcome. {ex.Message}", false));
+            }
+        });
+        cancellationToken.ThrowIfCancellationRequested();
+
+        XmlaResultCollection results;
+        try { results = execute(); }
+        catch (OperationException ex) when (cancellationToken.IsCancellationRequested && ReportsCancellation(ex.Results))
+        {
+            throw new OperationCanceledException("The server canceled the refresh.", ex, cancellationToken);
+        }
+        if (cancellationToken.IsCancellationRequested && ReportsCancellation(results))
+            throw new OperationCanceledException("The server canceled the refresh.", cancellationToken);
+        return results;
+    }
+
+    private static bool ReportsCancellation(XmlaResultCollection results)
+    {
+        // Analysis Services KB2216456. Parallel jobs may report peer rollback alongside the
+        // actual cancellation. Preserve source, timeout and lock errors if they also appear.
+        const int userCanceled = unchecked((int)0xC11C000A);
+        const int operationCanceled = unchecked((int)0xC11C0002);
+        const int transactionAborted = unchecked((int)0xC11C0006);
+        const int oleDbCanceled = unchecked((int)0x80040E4E);
+        var canceled = false;
+        foreach (XmlaResult result in results)
+        {
+            foreach (var error in result.Messages.OfType<XmlaError>())
+            {
+                switch (error.ErrorCode)
+                {
+                    case userCanceled:
+                    case operationCanceled:
+                        canceled = true;
+                        break;
+                    case transactionAborted:
+                    case oleDbCanceled:
+                        break;
+                    default:
+                        return false;
+                }
+            }
+        }
+        return canceled;
     }
 
     private static List<RefreshTableResult> MergeTableResults(
@@ -220,20 +286,23 @@ public static class TomModelRefresher
     }
 
     /// <summary>
-    /// Phase 2 fallback: list the tables that were in scope (or all tables for a full refresh)
-    /// with zero rows and durations. Phase 5's trace sink replaces this with real numbers.
+    /// Supplies zero-duration rows for tables in scope when no trace data arrived.
+    /// A live session with draft metadata can infer only the explicitly requested tables.
     /// </summary>
-    private static IReadOnlyList<RefreshTableResult> BuildTableResultsFromRequest(
+    internal static IReadOnlyList<RefreshTableResult> BuildTableResultsFromRequest(
         TabularDatabase database,
-        ModelRefreshRequest request)
+        ModelRefreshRequest request,
+        bool includeModelTableFallback)
     {
         IEnumerable<string> names;
         if (request.Partitions is { Count: > 0 })
             names = request.Partitions.Select(p => p.Table).Distinct(StringComparer.Ordinal);
         else if (request.Tables is { Count: > 0 })
             names = request.Tables;
-        else
+        else if (includeModelTableFallback)
             names = database.Model.Tables.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal);
+        else
+            return [];
 
         return names
             .Select(n => new RefreshTableResult(n, 0, 0, 0, 0))

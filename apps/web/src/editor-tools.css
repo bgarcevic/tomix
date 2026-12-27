@@ -1,0 +1,26 @@
+.formula-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 5px 10px;
+    border-top: 1px solid var(--line);
+    color: var(--danger-ink);
+    font-size: 12px;
+}
+.formula-tools button {
+    flex-shrink: 0;
+    padding: 4px 8px;
+    color: var(--ink);
+    font-size: 12px;
+}
+.create-expression {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 15px;
+    font-size: 12px;
+    font-weight: 560;
+}
+.create-expression .monaco-host {
+    height: 116px;
+}

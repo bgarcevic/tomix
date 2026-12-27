@@ -1,11 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Tomix.Core.M;
 using Tomix.Core.Models;
 
 namespace Tomix.Provider.Tom;
 
 /// <summary>
-/// Builds a <c>createOrReplace</c> TMSL script from a serialized source database, selectively
+/// Builds a database deployment script from a serialized source database, selectively
 /// preserving objects owned by the existing target database according to
 /// <see cref="ModelDeployOptions"/>. Operates purely on TMSL JSON so preserved target objects
 /// (partitions holding processed data, connection strings, role members) round-trip verbatim
@@ -32,26 +33,25 @@ internal static class TmslDeployScriptBuilder
     /// churn the database ID; null for new databases (ID becomes <paramref name="deployName"/>).</param>
     /// <param name="stripRoleMemberIds">Remove service-assigned <c>memberId</c> values, required
     /// for Power BI and Azure AS targets where stale IDs conflict on redeploy.</param>
+    /// <param name="createOnly">Require the server to reject an existing database even if it
+    /// appeared after the client checked which databases exist.</param>
     public static string Build(
         string sourceDatabaseJson,
         string? targetDatabaseJson,
         string deployName,
         string? targetId,
         ModelDeployOptions options,
-        bool stripRoleMemberIds)
+        bool stripRoleMemberIds,
+        bool createOnly = false)
     {
         var database = BuildDatabaseNode(
             sourceDatabaseJson, targetDatabaseJson, deployName, targetId, options, stripRoleMemberIds);
 
-        var script = new JsonObject
-        {
-            ["createOrReplace"] = new JsonObject
-            {
-                // TMSL addresses the existing database by NAME, not ID.
-                ["object"] = new JsonObject { ["database"] = deployName },
-                ["database"] = database
-            }
-        };
+        var command = new JsonObject();
+        if (!createOnly)
+            command["object"] = new JsonObject { ["database"] = deployName };
+        command["database"] = database;
+        var script = new JsonObject { [createOnly ? "create" : "createOrReplace"] = command };
 
         return script.ToJsonString(IndentedLfJsonOptions);
     }
@@ -78,6 +78,9 @@ internal static class TmslDeployScriptBuilder
 
         if (database["model"] is JsonObject model)
         {
+            if (options.MirrorParameters is { Count: > 0 } overrides)
+                ApplyMirrorParameters(model, overrides);
+
             if (targetDatabaseJson is not null
                 && JsonNode.Parse(targetDatabaseJson) is JsonObject target
                 && target["model"] is JsonObject targetModel)
@@ -92,6 +95,24 @@ internal static class TmslDeployScriptBuilder
         }
 
         return database;
+    }
+
+    private static void ApplyMirrorParameters(JsonObject model, IReadOnlyDictionary<string, string> overrides)
+    {
+        var expressions = (model["expressions"] as JsonArray)?.OfType<JsonObject>()
+            .ToDictionary(item => (string)item["name"]!, StringComparer.Ordinal);
+        foreach (var (name, value) in overrides)
+        {
+            if (expressions is null || !expressions.TryGetValue(name, out var item)
+                || !string.Equals((string?)item["kind"], "m", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Mirror parameter '{name}' is missing from the primary. Review the mirror parameter overrides.");
+            var expression = item["expression"] is JsonArray lines
+                ? string.Join("\n", lines.Select(line => (string?)line))
+                : (string?)item["expression"];
+            var parameter = MirrorParameter.Parse(name, expression) ?? throw new InvalidOperationException(
+                $"'{name}' is no longer a supported Power Query parameter. Review the mirror parameter overrides.");
+            item["expression"] = parameter.ReplaceValue(value);
+        }
     }
 
     private static void MergePreservedObjects(
@@ -109,7 +130,12 @@ internal static class TmslDeployScriptBuilder
             PreservePartitions(model, targetModel, options);
 
         if (compatibilityLevel >= 1400 && !options.DeploySharedExpressions)
-            PreserveSharedExpressions(model, targetModel);
+        {
+            var sourceParameters = new HashSet<string>(options.MirrorParameters?.Keys ?? [], StringComparer.OrdinalIgnoreCase);
+            if (options.RestoredMirrorParameters is { } restored)
+                sourceParameters.UnionWith(restored);
+            PreserveSharedExpressions(model, targetModel, sourceParameters);
+        }
     }
 
     /// <summary>The target's roles win entirely: not deploying roles must not add, remove, or
@@ -163,7 +189,7 @@ internal static class TmslDeployScriptBuilder
     /// values (environment-specific M parameters) win, target-only expressions are kept because
     /// preserved partitions may reference them, and source-only expressions still deploy so new
     /// parameters do not break the model they are referenced from.</summary>
-    private static void PreserveSharedExpressions(JsonObject model, JsonObject targetModel)
+    private static void PreserveSharedExpressions(JsonObject model, JsonObject targetModel, HashSet<string> sourceParameters)
     {
         if (targetModel["expressions"] is not JsonArray targetExpressions || targetExpressions.Count == 0)
             return;
@@ -176,6 +202,8 @@ internal static class TmslDeployScriptBuilder
 
         foreach (var targetExpression in targetExpressions.OfType<JsonObject>())
         {
+            if (Name(targetExpression) is { } name && sourceParameters.Contains(name))
+                continue;
             RemoveByName(expressions, Name(targetExpression));
             expressions.Add(targetExpression.DeepClone());
         }

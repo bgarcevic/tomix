@@ -20,6 +20,55 @@ and the API surface that major versions protect.
   show ordinals and qualified column names.
 - `diff` reports database name and compatibility level changes. Relationship activation
   changes now appear once as a boolean `IsActive` change.
+- Double-click an object to keep its tab open. Editing keeps it open too.
+  Revert individual fields and open object actions directly from **Quick access**.
+  Review the save destination and compare expression changes line by line.
+- Pin one query result and compare it with another by row position or unique
+  key, including results in other tabs. Comparison uses the returned grids locally.
+- Unapplied desktop drafts stay available as you navigate. Review drafts together,
+  apply them as one undo step and resolve individual fields changed by another client.
+- The desktop explorer can group fields by display folder and filter by type
+  and visibility. Use **F2** to rename, **F4** to find a property and **Alt+←**
+  or **Alt+→** to return to an object. Open a measure draft as a query-scoped
+  definition to try it without modifying the model.
+- `session.snapshot` accepts `includeMetadata` for field visibility, data types
+  and display folders.
+- **Model → Check model** groups DAX and best practice findings with links to
+  the objects. **Relationships** shows endpoints and active state. **Storage
+  metrics** uses the new read-only `model.metrics` request to inspect the saved
+  server model or workspace mirror with the VertiPaq analyzer.
+- In **Run options**, choose a row limit per tab or run a single statement
+  with server timings. The optional `query.profile` request checks the selected
+  server or mirror before tracing. Older results stay labeled after an edit or
+  failed run.
+- The desktop query builder generates editable DAX from columns, measures and
+  filters. Open a `.dax` file, run the statement under the cursor, search the
+  session's query history, and sort or export filtered results to CSV.
+  Select ranges to copy with optional headers and inspect numeric totals.
+  Query tabs remember the grid filter, sort order, column widths and page.
+- **Help → Keyboard Shortcuts** lists shortcuts for the current platform.
+  Create a query with **Ctrl+T** (macOS **⌘T**) and cycle tabs with **Ctrl+Tab**.
+- Use **Ctrl+P** (macOS **⌘P**) to find objects, actions and query history.
+  Drop a local model on the welcome screen or reopen it from an optional
+  list of recent local models.
+- Desktop release archives for macOS, Windows, and Linux on x64 and Arm64.
+  Each download includes the editor and the .NET backend.
+- **Model → Deploy…** can deploy a saved local model directly to a chosen server
+  and database. Users can preview changes and override individual Power Query
+  parameter values for that deployment without enabling workspace mode.
+- The desktop **Live connection** screen shows the current Microsoft account.
+  Choose **Switch account**, or run `tx auth login --select-account`, to choose
+  the account Tomix uses for subsequent connections.
+- The desktop **Refresh log** shows elapsed time, rows and processing activity for
+  table and model refreshes on a primary server or workspace mirror. Use **Cancel refresh**
+  to request cancellation and see the server's final outcome.
+- **Model → Properties** is available in the explorer and toolbar. It exposes
+  database and model settings, including a dropdown for compatibility level.
+- Workspace mirrors can use their own Power Query parameter values on deployment
+  and sync while the saved primary keeps its original values. Set or clear
+  individual overrides with the repeatable `--parameter Name=Value` and
+  `--clear-parameter Name` options on `tx deploy` and `tx save`. The desktop
+  and CLI share the remembered values for each mirror.
 
 ### Fixed
 

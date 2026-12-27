@@ -1,0 +1,39 @@
+/* Shared by the standalone Electron welcome window and the bundled model workspace. */
+:root {
+  color-scheme: light dark;
+  --antwerp: #007190;
+  --on-antwerp: #fff;
+  --slate: #34454c;
+  --gold: #f4ba4e;
+  --on-gold: #19262f;
+  --gold-hover: #f7c665;
+  --gold-border: light-dark(#ae781d, var(--gold));
+  --gold-ink: light-dark(#795717, #eac578);
+
+  --paper: light-dark(#f6f8f8, #19262f);
+  --card: light-dark(#fff, #203039);
+  --chrome: light-dark(#f2f5f6, #19262f);
+  --panel: light-dark(#edf2f3, #293a43);
+  --inset: light-dark(#e3ebed, var(--slate));
+  --hover: light-dark(#e3ecef, #384b55);
+  --ink: light-dark(#19262f, #e6edf0);
+  --muted: light-dark(#50626a, #a5b6bf);
+  --line: light-dark(#cbd6d9, #43545c);
+  --control-line: light-dark(#75868d, #788d98);
+  --scroll-thumb: light-dark(#9cabb2, #637985);
+  --graph-edge: light-dark(#677c86, #90a8b4);
+  --teal: light-dark(var(--antwerp), #82ccdc);
+  --selection: light-dark(#cfe7ec, var(--antwerp));
+  --selection-ink: light-dark(#174d5b, #f1fafc);
+
+  --success-surface: light-dark(#e0eff1, #203e47);
+  --danger-surface: light-dark(#fae9e4, #492e30);
+  --danger-ink: light-dark(#853e30, #ffc4b6);
+  --warning-surface: light-dark(#feefd0, #483c27);
+  --warning-ink: light-dark(#785519, #f8d898);
+  --shadow: light-dark(#19262f0a, #0c151b33);
+  --modal-shadow: light-dark(#19262f38, #050e1659);
+  --backdrop: light-dark(#19262f80, #0c151ba6);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

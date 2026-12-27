@@ -1,4 +1,5 @@
 using Tomix.App.Mutations;
+using Tomix.App.State;
 using Tomix.Core.Models;
 
 namespace Tomix.App.Tests;
@@ -7,6 +8,29 @@ public sealed class MutationLifecycleSyncTests
 {
     private static readonly ModelReference SyncTarget =
         new("powerbi://api.powerbi.com/v1.0/myorg/ws", "MyModel");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CompleteAsync_OnlyAppliesOverrideToARemoteWorkspace(bool remoteWorkspace)
+    {
+        using var config = new TempDir();
+        using var model = new TempDir();
+        var primary = new ModelReference(model.Path);
+        var settings = new MirrorParameterStore(config.Path);
+        settings.Write(primary, SyncTarget, new Dictionary<string, string> { ["Environment"] = "sandbox" });
+        var connection = remoteWorkspace
+            ? WorkspaceConnection() with { Model = primary.Value }
+            : WorkspaceConnection() with { Model = null, Server = SyncTarget.Value, Local = false, Workspace = primary.Value };
+        var options = new MutationOptions(true, null, false, false, "tmdl", false);
+        var begin = await MutationLifecycle.BeginAsync([], primary, options, new StagingStore(config.Path, "test"), connection, CancellationToken.None);
+        var session = new StubMutationSession(deploySucceeds: true);
+        var result = await MutationLifecycle.CompleteAsync(session, null!, begin.Context!, null, "set", "test", CancellationToken.None, settings);
+        Assert.Equal(SyncStatus.Succeeded, result.Sync!.Status);
+        Assert.Equal(!remoteWorkspace, MirrorParameterStore.IsUpstreamPrimary(connection, primary, SyncTarget));
+        Assert.False(MirrorParameterStore.IsUpstreamPrimary(connection, primary, SyncTarget with { Database = "Other" }));
+        Assert.Equal(remoteWorkspace ? "sandbox" : null, session.LastDeployRequest!.EffectiveOptions.MirrorParameters?.GetValueOrDefault("Environment"));
+    }
 
     [Fact]
     public async Task CompleteAsync_SyncsToWorkspace_WhenSyncTargetSet()

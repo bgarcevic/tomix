@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Open local model</title>
+  <link rel="stylesheet" href="local-picker.css">
+  <script src="local-picker.cjs" defer></script>
+</head>
+<body>
+  <form>
+    <label for="location">Location</label>
+    <div class="location">
+      <button id="up" type="button" aria-label="Up one folder">↑</button>
+      <input id="location" type="text" spellcheck="false" autocomplete="off">
+      <button id="go" type="button">Go to folder</button>
+    </div>
+    <select id="entries" size="12" aria-label="Folders and model files"></select>
+    <p id="message" aria-live="polite"></p>
+    <div class="actions">
+      <button id="cancel" type="button">Cancel</button>
+      <button class="primary" type="submit">Open</button>
+    </div>
+  </form>
+</body>
+</html>

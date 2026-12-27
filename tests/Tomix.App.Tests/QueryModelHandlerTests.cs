@@ -1,3 +1,4 @@
+using Tomix.App.Models;
 using Tomix.App.Query;
 using Tomix.App.State;
 using Tomix.Core.Authentication;
@@ -36,6 +37,22 @@ public sealed class QueryModelHandlerTests
             Local: true,
             Profile: null,
             Workspace: "powerbi://api.powerbi.com/v1.0/myorg/ws");
+
+    [Fact]
+    public async Task SessionQueryUsesTheHeldServerAndCapsTheReturnedRows()
+    {
+        var held = new QueryStubs.Session();
+        var provider = new QueryStubs.RoutingProvider(_ => held);
+        var target = new ModelReference("localhost:12345", "Sales");
+
+        var result = await QueryModelHandler.HandleSessionAsync(new OneShotSessionSource([provider]), target,
+            "EVALUATE ROW(\"n\", 1)", 15, CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal(target, Assert.Single(provider.Opened));
+        Assert.Equal(15, held.LastRequest!.MaxRows);
+        Assert.Equal(QueryStubs.DefaultResult.Rows, result.Data!.Rows);
+    }
 
     [Fact]
     public void ResolveTarget_PicksMirror_WhenLocalPrimaryIsTheSessionPrimary()

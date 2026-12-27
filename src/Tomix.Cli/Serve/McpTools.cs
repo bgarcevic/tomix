@@ -79,6 +79,12 @@ internal static class McpTools
             "What an object uses and what uses it, or the measures and columns nothing uses."),
         new("dax_check", "dax.check", Kind.Read,
             "Check every DAX expression in the model for syntax errors and broken references."),
+        new("query_run", "query.run", Kind.Read,
+            "Run a DAX or DMV query on the saved server model or workspace mirror. Connected desktop editors can see the query and its results.",
+            Schema: Schema([
+                ("query", Text("The DAX or DMV query to execute, for example EVALUATE ROW(\"value\", 1)")),
+                ("maxRows", new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["default"] = 1000, ["description"] = "Maximum rows to return" })
+            ], ["query"])),
         new("bpa_run", "bpa.run", Kind.Read,
             "Run the Best Practice Analyzer rules on the model and list the violations.",
             Without: ["allowDelete"]),

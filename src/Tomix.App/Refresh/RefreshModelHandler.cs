@@ -38,6 +38,32 @@ public sealed class RefreshModelHandler
         _findDesktop = findDesktop ?? PowerBiDesktopProjects.FindOpening;
     }
 
+    /// <summary>Refreshes saved data on the reviewed server. A live lease executes refresh TMSL
+    /// and tracks the source fingerprint, leaving unsaved metadata and the undo history intact.</summary>
+    public static Task<TomixResult<RefreshModelResult>> RefreshSavedDataAsync(IModelSessionSource source, ModelReference target,
+        ModelRefreshRequest request, CancellationToken cancellationToken)
+        => RefreshSavedDataAsync(source, target, request, null, cancellationToken);
+
+    public static Task<TomixResult<RefreshModelResult>> RefreshSavedDataAsync(IModelSessionSource source, ModelReference target,
+        ModelRefreshRequest request, IProgress<RefreshProgress>? progress, CancellationToken cancellationToken)
+    {
+        return ModelSessionRunner.RunAsync(source, target, async session =>
+        {
+            if (session is not IModelRefreshSession refresh)
+                return TomixResult<RefreshModelResult>.Fail("TOMIX_REFRESH_UNSUPPORTED",
+                    "This connection does not support data refresh.", exitCode: 2);
+            try
+            {
+                var data = await RefreshOperation.RefreshDataAsync(refresh, request, progress, null, cancellationToken).ConfigureAwait(false);
+                return TomixResult<RefreshModelResult>.Ok(data);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException and not ModelSourceUnavailableException)
+            {
+                return MapFailure(ex, target, policyOnly: false);
+            }
+        }, cancellationToken);
+    }
+
     /// <summary>Previews (<see cref="RefreshModelRequest.Preview"/>) or runs one refresh.</summary>
     /// <param name="progress">Optional progress channel (CLI-owned; null when --no-progress or non-TTY).</param>
     /// <param name="traceWriter">Optional trace sink for --trace (null=off, stderr/file owned by the CLI).</param>

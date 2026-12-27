@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Tomix.Core.Models;
 
 public interface IModelDeploySession
@@ -53,10 +55,19 @@ public sealed record ModelDeployOptions(
     bool DeployRoleMembers = false,
     bool DeployPolicyPartitions = false)
 {
+    /// <summary>Power Query parameter values to substitute into the outgoing definition for this deployment.</summary>
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, string>? MirrorParameters { get; init; }
+
+    /// <summary>Just-cleared overrides whose primary expressions should deploy even when other target expressions are preserved.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<string>? RestoredMirrorParameters { get; init; }
+
     /// <summary>Preserve everything the target owns (the safe default for promotion deploys).</summary>
     public static ModelDeployOptions Preserve { get; } = new();
 
-    /// <summary>Overwrite everything from the source, including incremental-refresh partitions.</summary>
+    /// <summary>Overwrite all deployable objects, including incremental-refresh partitions.
+    /// In-place deployment retains the existing model's culture and collation.</summary>
     public static ModelDeployOptions Full { get; } = new(
         DeployConnections: true,
         DeployPartitions: true,
@@ -100,6 +111,10 @@ public sealed record ModelDeployResult(
     DeployValidation? Validation = null,
     string? ValidationError = null)
 {
+    /// <summary>A successful deployment retained existing destination locale settings that differed from the source.</summary>
+    [JsonIgnore]
+    public string? LocaleWarning { get; init; }
+
     /// <summary>The status of a deploy that <see cref="ModelDeployRequest.RollbackOnError"/>
     /// undid: the target holds what it held before.</summary>
     public const string RolledBack = "rolled-back";

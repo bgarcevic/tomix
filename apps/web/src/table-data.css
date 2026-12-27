@@ -1,0 +1,32 @@
+.table-data {
+    border-block: 1px solid var(--line);
+    padding-block: 16px;
+    margin-block: 16px;
+}
+.table-data .hint {
+    margin-bottom: 0;
+}
+dialog:has(.table-preview) {
+    width: min(850px, 90vw);
+}
+.table-preview .results {
+    max-height: 55vh;
+}
+.table-data-count {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 14px 0 6px;
+}
+.refresh-target {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 7px 12px;
+    font-size: 13px;
+}
+.refresh-target dt {
+    color: var(--muted);
+}
+.refresh-target dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+}

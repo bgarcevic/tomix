@@ -16,4 +16,5 @@ public sealed record AuthLoginOptions(
     string? ClientSecret = null,
     string? CertificatePath = null,
     string? CertificatePassword = null,
-    bool Save = true);
+    bool Save = true,
+    bool SelectAccount = false);

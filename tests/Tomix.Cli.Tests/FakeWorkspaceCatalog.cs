@@ -18,11 +18,19 @@ internal sealed class FakeWorkspaceCatalog : IWorkspaceCatalog
     /// <summary>When set, <see cref="ListDatasetsAsync"/> throws it (simulates a REST failure).</summary>
     public Exception? DatasetFailure { get; init; }
 
+    public Exception? WorkspaceFailure { get; init; }
+    public int WorkspaceRequests { get; private set; }
+
     /// <summary>Workspace ids passed to <see cref="ListDatasetsAsync"/>, in call order.</summary>
     public List<string> DatasetRequests { get; } = [];
 
     public Task<IReadOnlyList<WorkspaceInfo>> ListWorkspacesAsync(CancellationToken cancellationToken)
-        => Task.FromResult(_workspaces);
+    {
+        WorkspaceRequests++;
+        return WorkspaceFailure is null
+            ? Task.FromResult(_workspaces)
+            : Task.FromException<IReadOnlyList<WorkspaceInfo>>(WorkspaceFailure);
+    }
 
     public Task<IReadOnlyList<ServerDatabaseInfo>> ListDatasetsAsync(
         string workspaceId,

@@ -105,7 +105,7 @@ public static class MutationRunner
             }
 
             var completed = await MutationLifecycle.CompleteAsync(
-                mutator, session, context, validationBaseline, command, summary, cancellationToken);
+                mutator, session, context, validationBaseline, command, summary, cancellationToken, stores.MirrorParameters);
             var outcome = completed with { Target = MutationTarget.Merge(target, completed.Target) };
             await lease.CommitAsync(cancellationToken);
 

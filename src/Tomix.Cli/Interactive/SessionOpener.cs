@@ -1,7 +1,11 @@
 using System.CommandLine;
+using Tomix.App.Connect;
+using Tomix.App.Deploy;
 using Tomix.App.Diagnostics;
 using Tomix.App.Models;
+using Tomix.App.Query;
 using Tomix.App.State;
+using Tomix.App.Vertipaq;
 using Tomix.Cli.Commands;
 using Tomix.Cli.Output;
 using Tomix.Core.Authentication;
@@ -14,7 +18,8 @@ namespace Tomix.Cli.Interactive;
 /// Opens a model as a live session for <c>tx interactive</c>, at start and for <c>open</c>:
 /// resolves the model, refuses one with staged work, and loads it through a live provider.
 /// </summary>
-internal sealed class SessionOpener(IReadOnlyList<IModelProvider> providers, CliStateStore state, StagingStore staging)
+internal sealed class SessionOpener(IReadOnlyList<IModelProvider> providers, CliStateStore state, StagingStore staging,
+    DeployModelHandler? deployments = null, VertipaqHandler? metrics = null)
 {
     /// <summary>
     /// The model <paramref name="explicitModel"/>, <c>--server</c>/<c>--database</c> or
@@ -36,6 +41,29 @@ internal sealed class SessionOpener(IReadOnlyList<IModelProvider> providers, Cli
 
     /// <summary>The active connection's model; an empty reference when there is none.</summary>
     public ModelReference ActiveReference() => new ActiveModelResolver(state).ResolveReference(null, null, null);
+
+    public CliConnectionState? ActiveConnection => state.LoadCurrentSession();
+
+    public ModelReference? WorkspaceMirror(ModelReference primary) => new ActiveModelResolver(state).ResolveSyncTarget(primary);
+
+    public ModelReference? WorkspaceMirror(ModelReference primary, out bool remoteWorkspace)
+        => new ActiveModelResolver(state).ResolveSyncTarget(primary, out remoteWorkspace);
+
+    public MirrorParameterStore MirrorParameters => state.MirrorParameters;
+
+    public VertipaqHandler? Metrics { get; } = metrics;
+
+    public QueryModelHandler Queries { get; } = new(providers, () => state.LoadCurrentSession());
+
+    public OneShotSessionSource SavedModels { get; } = new(providers);
+
+    public DeployModelHandler Deployments { get; } = deployments ?? new DeployModelHandler(providers, state);
+
+    public ConnectWorkspaceHandler Workspaces { get; } = new(providers);
+
+    public void SetWorkspaceMirror(ModelReference primary, ModelReference mirror)
+        => new ConnectHandler(state).Set(new ConnectSetRequest(null, mirror.Database, primary.Value, null,
+            Local: true, Profile: null, Workspace: mirror.Value));
 
     /// <summary>The model <paramref name="model"/> or <paramref name="server"/> and
     /// <paramref name="database"/> name, for <c>tx serve</c>'s <c>session.open</c>; a local path

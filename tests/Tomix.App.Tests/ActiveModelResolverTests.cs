@@ -101,6 +101,29 @@ public sealed class ActiveModelResolverTests
         Assert.Null(result);
     }
 
+    [Fact]
+    public void ResolveSyncTarget_ForModel_RespectsTheFileSystemsCaseSensitivity()
+    {
+        using var dir = new TempDir();
+        var primary = dir.CreateSubdirectory("Sales", "definition");
+        var other = dir.CreateSubdirectory("sales", "definition");
+        File.WriteAllText(Path.Combine(primary, "primary.txt"), "");
+        var isPrimary = File.Exists(Path.Combine(other, "primary.txt"));
+
+        var result = ActiveModelResolver.ResolveSyncTarget(LocalWorkspaceConnection(primary), new ModelReference(other));
+
+        Assert.Equal(isPrimary, result is not null);
+    }
+
+    [Fact]
+    public void ResolveSyncTarget_ForModel_DoesNotAssumeMissingCaseVariantsAreTheSameModel()
+    {
+        using var dir = new TempDir();
+        var connection = LocalWorkspaceConnection(dir.Combine("Sales"));
+
+        Assert.Null(ActiveModelResolver.ResolveSyncTarget(connection, new ModelReference(dir.Combine("sales"))));
+    }
+
     [Theory]
     [InlineData("powerbi://api.powerbi.com/v1.0/myorg/primary", "Sales", true)]
     [InlineData("powerbi://api.powerbi.com/v1.0/myorg/primary", "Other", false)]

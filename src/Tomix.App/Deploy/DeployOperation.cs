@@ -23,6 +23,8 @@ public sealed class DeployOperation : IAsyncDisposable
     private readonly DeployModelRequest? _request;
     private readonly string? _server;
     private readonly string? _database;
+    private readonly Func<IDisposable>? _beginMirrorDeployment;
+    private readonly Action? _rememberParameters;
     private IReadOnlyList<TomixDiagnostic> _pendingWarnings;
 
     internal DeployOperation(
@@ -32,9 +34,13 @@ public sealed class DeployOperation : IAsyncDisposable
         DeployModelRequest request,
         string server,
         string? database,
-        IReadOnlyList<TomixDiagnostic> warnings)
+        IReadOnlyList<TomixDiagnostic> warnings,
+        Func<IDisposable>? beginMirrorDeployment,
+        Action? rememberParameters)
     {
         _session = session;
+        _beginMirrorDeployment = beginMirrorDeployment;
+        _rememberParameters = rememberParameters;
         _deployer = deployer;
         _deployRequest = deployRequest;
         _request = request;
@@ -53,6 +59,9 @@ public sealed class DeployOperation : IAsyncDisposable
 
     /// <summary>The validation, open, or BPA gate failure, when the deploy cannot proceed.</summary>
     public TomixResult<DeployModelResult>? Failure => _failure;
+
+    /// <summary>The effective parameter substitutions bound to this deployment's preview and write.</summary>
+    public IReadOnlyDictionary<string, string>? ParameterOverrides => _deployRequest?.EffectiveOptions.MirrorParameters;
 
     /// <summary>What this deploy would change on the target, without deploying.</summary>
     public async Task<TomixResult<DeployModelResult>> PreviewAsync(CancellationToken cancellationToken)
@@ -110,7 +119,7 @@ public sealed class DeployOperation : IAsyncDisposable
     }
 
     /// <summary>Deploys, or with <c>--xmla</c> writes the deployment script instead.</summary>
-    public async Task<TomixResult<DeployModelResult>> ApplyAsync(CancellationToken cancellationToken)
+    public async Task<TomixResult<DeployModelResult>> ApplyAsync(CancellationToken cancellationToken, bool requireNewDatabase = false)
     {
         if (_failure is not null)
             return _failure;
@@ -164,8 +173,26 @@ public sealed class DeployOperation : IAsyncDisposable
 
         try
         {
-            var result = await _deployer!.DeployAsync(_deployRequest!, cancellationToken);
-            return Deployed(result);
+            using var deployment = _beginMirrorDeployment?.Invoke();
+            var deployRequest = requireNewDatabase ? _deployRequest! with { CreateOnly = true } : _deployRequest!;
+            var receipt = await _deployer!.DeployAsync(deployRequest, cancellationToken);
+            var result = Deployed(receipt);
+            // A validation finding after a committed deploy still leaves the new parameters live.
+            if (receipt.Status != ModelDeployResult.RolledBack && _rememberParameters is not null)
+            {
+                try
+                {
+                    _rememberParameters();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    var error = new TomixDiagnostic("TOMIX_WORKSPACE_SETTINGS_FAILED", DiagnosticSeverity.Error,
+                        $"Deployed to '{result.Data!.Database}', but could not save the mirror parameter settings. {ex.Message}",
+                        Hint: "Check write access to the Tomix configuration directory before retrying.");
+                    return result with { Success = false, Diagnostics = [.. result.Diagnostics, error], ExitCode = 1 };
+                }
+            }
+            return result;
         }
         catch (DeployTargetNameRequiredException ex)
         {
@@ -217,7 +244,7 @@ public sealed class DeployOperation : IAsyncDisposable
         var ok = Ok(data);
         var (diagnostics, failed) = result.Status == ModelDeployResult.RolledBack
             ? (RolledBackDiagnostics(result.Database, result.Validation, result.ValidationError), true)
-            : PostDeployDiagnostics(result.Database, result.Validation, result.ValidationError);
+            : PostDeployDiagnostics(result);
         return new TomixResult<DeployModelResult>(
             Success: !failed,
             data,
@@ -228,7 +255,15 @@ public sealed class DeployOperation : IAsyncDisposable
     /// <summary>Most objects a post-deploy message names before summarising the rest.</summary>
     internal const int NamedObjectLimit = 5;
 
-    internal static (IReadOnlyList<TomixDiagnostic> Diagnostics, bool Failed) PostDeployDiagnostics(
+    internal static (IReadOnlyList<TomixDiagnostic> Diagnostics, bool Failed) PostDeployDiagnostics(ModelDeployResult result)
+    {
+        var (diagnostics, failed) = ValidationDiagnostics(result.Database, result.Validation, result.ValidationError);
+        if (result.LocaleWarning is null)
+            return (diagnostics, failed);
+        return ([.. diagnostics, new TomixDiagnostic("TOMIX_DEPLOY_LOCALE_PRESERVED", DiagnosticSeverity.Warning, result.LocaleWarning)], failed);
+    }
+
+    private static (IReadOnlyList<TomixDiagnostic> Diagnostics, bool Failed) ValidationDiagnostics(
         string database, DeployValidation? validation, string? validationError)
     {
         if (validation is null)

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <view id="badge" viewBox="12 12 104 104"/>
+  <rect x="12" y="12" width="104" height="104" rx="23" fill="#f4ba4e"/>
+  <g fill="#19262f" transform="translate(65 62.5) scale(1.2) translate(-66 -64.5)">
+    <path d="M37 53h6V42h8v11h10v7H51v16c0 3 2 4 5 4l5-1v7l-6 1c-8 0-12-4-12-11V60h-6z"/>
+    <path d="M62 53h10l6 10 6-10h10L83 69l12 17H85l-7-11-7 11H61l12-17z"/>
+  </g>
+</svg>

@@ -2,12 +2,14 @@ using System.CommandLine;
 using Spectre.Console;
 using Tomix.App.Connect;
 using Tomix.App.Info;
+using Tomix.App.Mutations;
 using Tomix.App.Profile;
 using Tomix.App.State;
 using Tomix.Cli.Output;
 using Tomix.Core.Authentication;
 using Tomix.Core.Diagnostics;
 using Tomix.Core.Models;
+using Tomix.Core.Results;
 
 namespace Tomix.Cli.Commands;
 
@@ -60,7 +62,7 @@ internal sealed class ConnectCommand : ICommandModule
         };
         var remoteOption = new Option<bool>("--remote")
         {
-            Description = "Pick a workspace and semantic model interactively from your Power BI tenant (requires a TTY; sign in first with 'tx auth login')"
+            Description = "Pick a workspace and semantic model interactively from your Power BI tenant, or use --list to list XMLA-capable workspaces"
         };
         var profileOption = new Option<string?>("--profile")
         {
@@ -69,7 +71,15 @@ internal sealed class ConnectCommand : ICommandModule
         profileOption.Aliases.Add("-p");
         var listOption = new Option<bool>("--list")
         {
-            Description = "List without connecting: with <server>, the semantic models on that workspace or endpoint; with --local, running Power BI Desktop instances (report, endpoint, database)"
+            Description = "List without connecting: --remote lists workspaces, <server> lists semantic models, and --local lists running Power BI Desktop instances"
+        };
+        var workspaceIdOption = new Option<string?>("--workspace-id")
+        {
+            Description = "Power BI workspace ID returned by --remote --list, for listing models on its endpoint"
+        };
+        var namesOnlyOption = new Option<bool>("--names-only")
+        {
+            Description = "List model names, using the Power BI workspace catalog when available"
         };
         var clearOption = new Option<bool>("--clear")
         {
@@ -100,6 +110,8 @@ internal sealed class ConnectCommand : ICommandModule
             localOption,
             remoteOption,
             listOption,
+            workspaceIdOption,
+            namesOnlyOption,
             profileOption,
             clearOption,
             overwriteOption,
@@ -121,6 +133,14 @@ internal sealed class ConnectCommand : ICommandModule
                 return RenderWorkspaceOptionError(parseResult, "--all requires --clear (e.g. 'tx connect --clear --all').");
 
             var handler = new ConnectHandler(_state);
+            var workspaceId = parseResult.GetValue(workspaceIdOption);
+            var namesOnly = parseResult.GetValue(namesOnlyOption);
+            if (namesOnly && (!parseResult.GetValue(listOption) || GlobalOptions.RecentSpecified(parseResult) ||
+                    string.IsNullOrWhiteSpace(parseResult.GetValue(serverArgument))))
+                return RenderWorkspaceOptionError(parseResult, "--names-only requires <server> --list.");
+            if (workspaceId is not null && (!parseResult.GetValue(listOption) || GlobalOptions.RecentSpecified(parseResult) ||
+                    !Guid.TryParseExact(workspaceId, "D", out _)))
+                return RenderWorkspaceOptionError(parseResult, "--workspace-id requires a workspace GUID and <server> --list.");
             if (GlobalOptions.RecentSpecified(parseResult))
             {
                 if (parseResult.GetValue(clearOption))
@@ -141,27 +161,49 @@ internal sealed class ConnectCommand : ICommandModule
             {
                 var listServer = parseResult.GetValue(serverArgument);
                 var local = parseResult.GetValue(localOption);
-                if (!local && string.IsNullOrWhiteSpace(listServer))
-                    return RenderWorkspaceOptionError(parseResult, "--list requires --local or a server (e.g. 'tx connect <workspace> --list').");
+                var remote = parseResult.GetValue(remoteOption);
+                var hasServer = !string.IsNullOrWhiteSpace(listServer);
+                if (!local && !remote && !hasServer)
+                    return RenderWorkspaceOptionError(parseResult, "--list requires --local, --remote, or a server (e.g. 'tx connect <workspace> --list').");
 
-                if ((local && !string.IsNullOrWhiteSpace(listServer)) ||
+                if ((local && remote) || ((local || remote) && hasServer) ||
                     !string.IsNullOrWhiteSpace(parseResult.GetValue(databaseArgument)) ||
                     !string.IsNullOrWhiteSpace(parseResult.GetValue(profileOption)) ||
                     parseResult.GetResult(workspaceOption) is not null ||
-                    parseResult.GetValue(remoteOption) ||
                     parseResult.GetValue(clearOption))
-                    return RenderWorkspaceOptionError(parseResult, local
-                        ? "--local --list cannot be combined with a server/database, --profile, --workspace, --remote, or --clear."
-                        : "<server> --list cannot be combined with a database, --profile, --workspace, --remote, or --clear.");
+                    return RenderWorkspaceOptionError(parseResult, "Choose one listing: --remote --list, <server> --list, or --local --list. Omit the database, --profile, --workspace and --clear.");
+                if (workspaceId is not null && (!hasServer || WorkspaceInfo.HomeWorkspaceName(listServer!) is null))
+                    return RenderWorkspaceOptionError(parseResult, "--workspace-id requires the Power BI endpoint from --remote --list.");
 
+                var quiet = parseResult.GetValue(GlobalOptions.Quiet) || OutputFormats.IsJson(format) || OutputFormats.IsCsv(format);
+                if (remote)
+                {
+                    try
+                    {
+                        var workspaces = await ReadConnectionAsync(
+                            "Listing workspaces...",
+                            token => ConnectWorkspaceListResult.ReadAsync(_workspaceCatalog, token),
+                            suppress: quiet, waitingOn: "api.powerbi.com", cancellationToken);
+                        return CommandOutput.Render(parseResult, TomixResult<ConnectWorkspaceListResult>.Ok(workspaces),
+                            format, RenderWorkspaceList, data => new
+                            {
+                                workspaces = data.Workspaces.Select(w => new { w.Id, w.Name, server = w.XmlaEndpoint }),
+                                data.HiddenCount
+                            });
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        RenderInteractiveError(ex, errorFormat);
+                        return 1;
+                    }
+                }
                 if (!local)
                 {
-                    var quiet = parseResult.GetValue(GlobalOptions.Quiet);
-                    var models = await CliSpinner.RunAsync(
+                    var models = await ReadConnectionAsync(
                         "Listing models...",
-                        () => new ConnectRemoteListHandler(_providers).HandleAsync(listServer!, cancellationToken),
-                        suppress: quiet || OutputFormats.IsJson(format) || OutputFormats.IsCsv(format),
-                        waitingOn: CliSpinner.WaitTarget(listServer));
+                        token => new ConnectRemoteListHandler(_providers).HandleAsync(listServer!, token, _workspaceCatalog, workspaceId, namesOnly),
+                        suppress: quiet,
+                        waitingOn: CliSpinner.WaitTarget(listServer), cancellationToken);
                     return CommandOutput.Render(parseResult, models, format, RenderRemoteList, ProjectRemoteListJson);
                 }
 
@@ -381,13 +423,12 @@ internal sealed class ConnectCommand : ICommandModule
             {
                 var quiet = parseResult.GetValue(GlobalOptions.Quiet);
                 var suppressSpinner = quiet || OutputFormats.IsJson(format) || OutputFormats.IsCsv(format);
-                var infoResult = await CliSpinner.RunAsync(
+                MutationProgress.Report("Reading the local model…");
+                var infoResult = await ReadConnectionAsync(
                     "Connecting...",
-                    () => new InfoModelHandler(_providers).HandleAsync(
-                        new InfoModelRequest(validation),
-                        cancellationToken),
+                    token => new InfoModelHandler(_providers).HandleAsync(new InfoModelRequest(validation), token),
                     suppress: suppressSpinner,
-                    waitingOn: CliSpinner.WaitTarget(remoteServer));
+                    waitingOn: CliSpinner.WaitTarget(remoteServer), cancellationToken);
 
                 if (!infoResult.Success)
                 {
@@ -397,12 +438,11 @@ internal sealed class ConnectCommand : ICommandModule
 
                 if (target.ProbeMirror)
                 {
-                    var probe = await CliSpinner.RunAsync(
+                    MutationProgress.Report("Checking the mirror on the XMLA server…");
+                    var probe = await ReadConnectionAsync(
                         "Checking workspace target...",
-                        () => new ConnectWorkspaceHandler(_providers).ProbeAsync(
-                            new ConnectWorkspaceProbeRequest(workspace!, database!),
-                            cancellationToken),
-                        suppress: suppressSpinner);
+                        token => new ConnectWorkspaceHandler(_providers).ProbeAsync(new ConnectWorkspaceProbeRequest(workspace!, database!), token),
+                        suppress: suppressSpinner, waitingOn: CliSpinner.WaitTarget(workspace), cancellationToken);
 
                     if (probe.Status == ConnectWorkspaceProbeStatus.Exists)
                     {
@@ -453,6 +493,8 @@ internal sealed class ConnectCommand : ICommandModule
                         AnsiConsole.MarkupLine(Styling.Success($"Workspace initialized at {Styling.MarkupEscape(workspace!)} ({init.Serialization})"));
                 }
 
+                MutationProgress.Report("Saving workspace settings…");
+                cancellationToken.ThrowIfCancellationRequested();
                 handler.Set(new ConnectSetRequest(
                     remoteServer,
                     database,
@@ -679,6 +721,16 @@ internal sealed class ConnectCommand : ICommandModule
         err.MarkupLine(Styling.Guidance($"Connect: tx connect \"{result.Server}\" <model>"));
     }
 
+    private static void RenderWorkspaceList(ConnectWorkspaceListResult result)
+    {
+        if (result.Workspaces.Count == 0)
+            AnsiConsole.MarkupLine(Styling.Muted("No XMLA-capable workspaces found for this account."));
+        foreach (var workspace in result.Workspaces)
+            AnsiConsole.MarkupLine($"{Styling.Bold(workspace.Name)}  {Styling.Value(workspace.XmlaEndpoint)}");
+        if (result.HiddenCount > 0)
+            ErrConsole().MarkupLine(Styling.Muted($"Hidden {result.HiddenCount} workspace(s) without XMLA capacity."));
+    }
+
     private static object ProjectRemoteListJson(ConnectRemoteListResult result)
         => new
         {
@@ -732,6 +784,13 @@ internal sealed class ConnectCommand : ICommandModule
             GlobalOptions.ErrorFormatValue(parseResult));
         return 1;
     }
+
+    // XMLA and the credential store may block synchronously before returning a Task. Offload
+    // only read-only provider work. After cancellation the caller can serve the next request;
+    // a late response from the provider cannot render output or save connection settings.
+    private static Task<T> ReadConnectionAsync<T>(
+        string label, Func<CancellationToken, Task<T>> read, bool suppress, string? waitingOn, CancellationToken cancellationToken)
+        => CliSpinner.RunAsync(label, () => Task.Run(() => read(cancellationToken), cancellationToken).WaitAsync(cancellationToken), suppress, waitingOn);
 
     private static IAnsiConsole ErrConsole()
         => StdErr.Console();
@@ -821,23 +880,10 @@ internal sealed class ConnectCommand : ICommandModule
         IServerCatalog? catalog,
         IWorkspaceCatalog workspaceCatalog)
     {
-        if (workspace is null || string.IsNullOrWhiteSpace(workspace.Id))
-            return async ct => new ConnectPrompts.ModelListing(
-                await catalog!.ListDatabasesAsync(endpoint, ct), null);
-
         return async ct =>
         {
-            try
-            {
-                return new ConnectPrompts.ModelListing(
-                    await workspaceCatalog.ListDatasetsAsync(workspace.Id, ct), null);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException && catalog is not null)
-            {
-                return new ConnectPrompts.ModelListing(
-                    await catalog.ListDatabasesAsync(endpoint, ct),
-                    $"Listed models over XMLA; the Power BI dataset API failed: {ex.Message}");
-            }
+            var listing = await ConnectRemoteListHandler.ListModelsAsync(endpoint, catalog, workspaceCatalog, workspace?.Id, ct);
+            return new ConnectPrompts.ModelListing(listing.Models, listing.Note);
         };
     }
 

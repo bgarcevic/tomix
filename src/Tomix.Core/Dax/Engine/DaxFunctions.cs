@@ -76,6 +76,8 @@ internal static class DaxFunctions
     private static readonly HashSet<string> Known =
         Names.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    internal static IEnumerable<string> FunctionNames => Known;
+
     /// <summary>The canonical upper-case spelling of a known DAX function, or null when unknown.</summary>
     public static string? Canonical(string name) =>
         Known.TryGetValue(name, out var canonical) ? canonical : null;

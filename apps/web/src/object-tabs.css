@@ -1,0 +1,43 @@
+.object-tabs {
+    display: flex;
+    flex-shrink: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    background: var(--sidebar);
+    border-bottom: 1px solid var(--line);
+}
+.object-tab {
+    display: flex;
+    align-items: center;
+    max-width: min(250px, 85%);
+    flex: none;
+    color: var(--muted);
+    padding: 3px 6px 3px 3px;
+    border-right: 1px solid var(--line);
+}
+.object-tab.active { color: var(--ink); background: var(--paper); box-shadow: inset 0 -2px var(--teal); }
+.object-tab button, .model-sheet .page-heading .keep-tab {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    padding: 4px;
+    border-radius: 4px;
+}
+.object-tab button[role="tab"] {
+    flex: auto;
+    min-width: 0;
+    gap: 7px;
+    padding: 7px 8px;
+    font-size: 12px;
+    font-weight: 500;
+}
+.object-tab :is(em,span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.object-tab :is(svg,i) { flex-shrink: 0; }
+.object-tab.active [role="tab"] svg { color: var(--teal); }
+.object-tab .close-tab { opacity: 0; }
+.object-tab:is(.active, :hover, :focus-within) .close-tab { opacity: 1; }
+.model-sheet .page-heading .keep-tab { color: var(--muted); padding: 6px; }
+.object-tab:not(.active):hover,
+.object-tab :is(.close-tab,.keep-tab):enabled:hover,
+.model-sheet .page-heading .keep-tab:enabled:hover { background: var(--hover); color: var(--ink); }
+@media (hover: none) { .object-tab .close-tab { opacity: 1; } }

@@ -119,7 +119,8 @@ internal sealed class TomServerLeaseView(TomLiveModelSession session, TomLiveMod
         TextWriter? traceWriter,
         CancellationToken cancellationToken)
         => Session.ChangeSourceAsync(
-            () => server.Reach(() => TomModelRefresher.RefreshAsync(server.Server, Database, request, progress, traceWriter, cancellationToken)),
+            () => server.Reach(() => TomModelRefresher.RefreshAsync(server.Server, Database, request, progress, traceWriter, cancellationToken,
+                includeModelTableFallback: !Session.IsDirty && Session.Journal.Entries.Count == 0)),
             cancellationToken);
 
     public string GenerateRefreshScript(ModelRefreshRequest request)

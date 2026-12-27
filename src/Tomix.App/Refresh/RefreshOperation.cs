@@ -92,16 +92,20 @@ public sealed class RefreshOperation : IAsyncDisposable
                     "policyOnly", applied.DurationMs, [], null, null, PolicyApplication: applied));
             }
 
-            var result = await ((IModelRefreshSession)_session!)
-                .RefreshAsync(SessionRequest, progress, traceWriter, cancellationToken).ConfigureAwait(false);
-            return Ok(new RefreshModelResult(
-                result.Server, result.Database, result.RefreshType, result.DurationMs, result.Tables, result.Totals, Script: null,
-                Phases: result.Phases));
+            return Ok(await RefreshDataAsync((IModelRefreshSession)_session!, SessionRequest, progress, traceWriter, cancellationToken).ConfigureAwait(false));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return RefreshModelHandler.MapFailure(ex, target, request.PolicyOnly);
         }
+    }
+
+    internal static async Task<RefreshModelResult> RefreshDataAsync(IModelRefreshSession session, ModelRefreshRequest request,
+        IProgress<RefreshProgress>? progress, TextWriter? traceWriter, CancellationToken cancellationToken)
+    {
+        var result = await session.RefreshAsync(request, progress, traceWriter, cancellationToken).ConfigureAwait(false);
+        return new RefreshModelResult(result.Server, result.Database, result.RefreshType, result.DurationMs, result.Tables,
+            result.Totals, Script: null, Phases: result.Phases);
     }
 
     private TomixResult<RefreshModelResult> Ok(RefreshModelResult result)

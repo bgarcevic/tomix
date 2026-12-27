@@ -25,7 +25,23 @@ bpa.run
 bpa.fix
 dax.format
 dax.check
+query.run
+query.profile
 command.run
+workspace.configure
+workspace.deploy
+workspace.list
+workspace.models
+workspace.parameters
+expression.diagnose
+dax.vocabulary
+data.refresh
+model.refresh
+deploy.preview
+deploy.apply
+deploy.discard
+deploy.parameters
+model.metrics
 # notifications
 model.changed
 session.state
@@ -33,3 +49,6 @@ session.saved
 transaction.opened
 transaction.closed
 diagnostics.updated
+workspace.changed
+query.completed
+$/progress

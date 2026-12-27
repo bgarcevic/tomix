@@ -59,6 +59,7 @@ Sign in to a Power BI, Fabric, or Analysis Services account
   opt --certificate-password <->  Pass '-' to read the certificate password from stdin (or use --certificate-password-file). The password itself is never accepted on the command line.
   opt --certificate-password-file <file>  Path to a file containing the certificate password (trailing newline ignored)
   opt --device-code  Use the device-code flow instead of a local browser
+  opt --select-account  Show the Microsoft account picker in the browser
   opt --client-id <id>  Override the Azure AD client id used for interactive/device-code sign-in
   opt --save  Keep the service principal credentials for future sign-ins (default: true). Pass --save false to use them only for this login.
 
@@ -236,8 +237,10 @@ Set or show the active connection
   arg [database]  Semantic model name (omit on a TTY to pick from the workspace's models)
   opt --workspace, -w [<target>]  Enable workspace mode: mirror saves between the primary source and a secondary target. Primary remote -> pass a local folder or .bim file. Primary local -> pass <server> <database>. Pass -w with no value to pick the target workspace and model interactively.
   opt --local  Attach to a Power BI Desktop instance running on this machine (Windows only)
-  opt --remote  Pick a workspace and semantic model interactively from your Power BI tenant (requires a TTY; sign in first with 'tx auth login')
-  opt --list  List without connecting: with <server>, the semantic models on that workspace or endpoint; with --local, running Power BI Desktop instances (report, endpoint, database)
+  opt --remote  Pick a workspace and semantic model interactively from your Power BI tenant, or use --list to list XMLA-capable workspaces
+  opt --list  List without connecting: --remote lists workspaces, <server> lists semantic models, and --local lists running Power BI Desktop instances
+  opt --workspace-id <guid>  Power BI workspace ID returned by --remote --list, for listing models on its endpoint
+  opt --names-only  List model names, using the Power BI workspace catalog when available
   opt --profile, -p <name>  Connect through this saved profile (list them with 'tx profile list')
   opt --clear  Forget the active connection
   opt --overwrite  Replace the workspace folder's contents and overwrite an existing workspace database without asking
@@ -264,6 +267,8 @@ Deploy a semantic model to a workspace
   opt --deploy-roles  Overwrite the target's security roles (default: keep the target's roles)
   opt --deploy-role-members  With --deploy-roles: also overwrite role members (default: keep the target's members)
   opt --deploy-full  Overwrite everything, including incremental-refresh partitions (cannot be combined with other --deploy-* flags)
+  opt --parameter <name=value>  Set a Power Query parameter override for the active remote mirror. Repeat for more parameters.
+  opt --clear-parameter <name>  Remove a saved parameter override for the active remote mirror. Repeat for more parameters.
 
 # tx deps
 Trace what an object uses and what uses it
@@ -475,6 +480,8 @@ Write a model to disk in a chosen format
   opt --supporting-files  Write a {modelName}.SemanticModel/ folder (with .platform and definition.pbism) around the output. Only applies to tmdl/bim written to a bare target.
   opt --no-sync  Skip workspace sync when workspace mode is active
   opt --force, -f  In a live session (tx interactive, tx ui), overwrite changes made to the model's files or server model outside it
+  opt --parameter <name=value>  Set a Power Query parameter override for the active remote mirror. Repeat for more parameters.
+  opt --clear-parameter <name>  Remove a saved parameter override for the active remote mirror. Repeat for more parameters.
 
 # tx serve
 Serve a model session to editors and agents over stdio

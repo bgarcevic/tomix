@@ -177,7 +177,9 @@ public sealed class TomServerModelProvider : IModelProvider, ILiveModelProvider,
                 server.AccessToken = new AsAccessToken(token.Token, token.ExpiresOn.UtcDateTime);
                 server.OnAccessTokenExpired = _ =>
                 {
-                    var refreshed = _tokenProvider.GetTokenAsync(ModelReference.DataSourceOf(reference.Value), cancellationToken)
+                    // AMO can renew credentials on a later command, including the temporary
+                    // connection used to cancel a refresh. Its opener's token may be canceled.
+                    var refreshed = _tokenProvider.GetTokenAsync(ModelReference.DataSourceOf(reference.Value), CancellationToken.None)
                         .ConfigureAwait(false).GetAwaiter().GetResult();
                     return new AsAccessToken(refreshed.Token, refreshed.ExpiresOn.UtcDateTime);
                 };

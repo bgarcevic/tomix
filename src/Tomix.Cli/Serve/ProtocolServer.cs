@@ -273,7 +273,8 @@ internal sealed class ProtocolServer
             ["capabilities"] = new JsonObject
             {
                 ["methods"] = new JsonArray([.. _methods.Methods.Select(method => (JsonNode)method)]),
-                ["notifications"] = new JsonArray([.. _methods.Notifications.Select(method => (JsonNode)method)])
+                ["notifications"] = new JsonArray([.. _methods.Notifications.Select(method => (JsonNode)method)]),
+                ["refreshCancellation"] = _methods.Methods.Contains("model.refresh")
             }
         };
     }

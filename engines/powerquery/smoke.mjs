@@ -58,7 +58,8 @@ assert.ok(broken.error.message.length > 0);
 // Lexer error: unterminated string.
 const lexBroken = await diagnose('let x = "abc in x');
 assert.deepEqual(lexBroken.errors, [
-    { kind: "lex", code: "unterminatedMultilineToken", message: "Unterminated string", line: 1, column: 9, endLine: null, endColumn: null },
+    { kind: "lex", code: "unterminatedMultilineToken", message: "Unterminated string", line: 1, column: 9, endLine: null, endColumn: null,
+        start: 8, length: 1 },
 ]);
 
 // Running out of input: no offending token, so the error points at the last character.

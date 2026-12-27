@@ -15,6 +15,10 @@ internal sealed class QueryConnection : IAsyncDisposable
         Session = session;
     }
 
+    /// <summary>A query on an existing lease. The runner owns that lease.</summary>
+    public static QueryConnection? Borrow(IModelSession session)
+        => session is IModelQuerySession queries ? new(queries, session: null) : null;
+
     /// <summary>Runs the queries.</summary>
     public IModelQuerySession Queries { get; }
 

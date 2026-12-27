@@ -187,6 +187,7 @@ Returned by `tx mcp` as the result of a failed tool call (`isError: true`, a JSO
 | `TOMIX_DEPLOY_FIX_UNSUPPORTED` | 2 | `deploy --fix-bpa` was requested but the provider session does not implement `IModelMutationSession`. |
 | `TOMIX_DEPLOY_INVALID_FLAGS` | 2 | Contradictory deployment scope: `--deploy-full` combined with a granular `--deploy-*` flag, or a dependent flag without the one it refines (`--deploy-policy-partitions` without `--deploy-partitions`, `--deploy-role-members` without `--deploy-roles`), or `--rollback-on-error` with `--xmla`. |
 | `TOMIX_DEPLOY_FAILED` | 1 | The deployment operation failed. |
+| `TOMIX_DEPLOY_LOCALE_PRESERVED` | 0 | The destination kept its existing model culture or collation during deployment. A new database can inherit the source locale. |
 | `TOMIX_DEPLOY_VALIDATION_FAILED` | 1 | The deploy ran, but the post-deploy check found objects the server reports in an error state (semantic, evaluation, or dependency error). The model **is** deployed; the result data and its `validation` object are still written. |
 | `TOMIX_DEPLOY_ROLLED_BACK` | 1 | `deploy --rollback-on-error` found objects in an error state (or could not check the deployed model) before the deploy was kept, and undid it: the transaction on an existing model rolled back, or a newly created model was deleted. The target is unchanged. The result data carries `"status": "rolled-back"` and the `validation` object that caused it. |
 | `TOMIX_DEPLOY_VALIDATION_WARNINGS` | 0 | Warning, not a failure. The post-deploy check found objects the server reports as incomplete. |
@@ -393,7 +394,11 @@ come from structural integrity checks.
 | `TOMIX_RECENT_NONE` | 1 | `--recent` was used but no connection has been made yet. Connect once with `tx connect <server> <database>`. |
 | `TOMIX_RECENT_OUT_OF_RANGE` | 1 | `--recent <n>` is higher than the number of stored connections; the message states how many exist. |
 | `TOMIX_RECENT_INDEX_REQUIRED` | 2 | A valueless `--recent` needs its interactive picker, but prompting was unavailable (`--non-interactive`, `--quiet`, json/csv output, or redirected stdin/stderr). Pass `--recent <n>`. |
+| `TOMIX_WORKSPACE_CHANGED` | 1 | The workspace mirror or its parameter settings changed after review. Check the current target and reload its parameter values before retrying the affected operation. |
+| `TOMIX_MIRROR_PARAMETER_INVALID` | 2 | A deployment override names an unknown or unsupported Power Query parameter, or its value cannot be converted to the declared parameter type. Check the name and type in the primary model. |
+| `TOMIX_MIRROR_PARAMETER_TARGET` | 2 | The parameter flags require a local primary and a sync or deployment to its configured remote mirror. Check the active connection and destination. |
 | `TOMIX_WORKSPACE_PRIMARY_REQUIRED` | 2 | `connect -w` was given without enough of a primary connection to mirror from (needs `<server> <database>`, or a local path). A missing value, not a conflict — see `TOMIX_OPTION_CONFLICT` for that. |
+| `TOMIX_WORKSPACE_SETTINGS_FAILED` | 1 | Tomix could not read or save local mirror settings. The message says whether deployment already took place. Check the active connection and access to the Tomix configuration directory. |
 | `TOMIX_WORKSPACE_UNREACHABLE` | 1 | `connect -w` reached the primary model but could not reach the workspace mirror's server. The connection is left unchanged. |
 | `TOMIX_OUTPUT_FORMAT_UNSUPPORTED` | 2 | The command cannot render the requested `--output-format`; the message lists the formats it supports. |
 | `TOMIX_CONFIG_CORRUPT` | 2 | `~/.tomix/config.json` exists but does not parse. Repair it manually or reset it with `tx config init --overwrite`; help, version, doctor, and config recovery paths remain available. |
@@ -434,6 +439,7 @@ The following `TOMIX_*` tokens are **environment variables**, not diagnostic cod
 | `TOMIX_SESSION` | Session id for persisting the active model connection. Unset, the session is scoped to the git repository/worktree root or the current folder. |
 | `TOMIX_CONFIG_DIR` | Custom path to the configuration directory. |
 | `TOMIX_DEV_WRAPPER` | The repository wrapper sets this for the current run. When invoked as `./tx`, text hints for `get` use `./tx` so examples run the same checkout. |
+| `TOMIX_DESKTOP_WEB_ROOT` | Path to the built Tomix editor bundle served by `tx ui`. The desktop launcher supplies this directory. |
 | `TOMIX_PROJECT_CONFIG` | Path to a `tomix.json`-format file applied below the project's own `tomix.json` files. |
 | `TOMIX_NO_UPDATE_CHECK` | Set (any value) to disable the throttled update check and notice. |
 

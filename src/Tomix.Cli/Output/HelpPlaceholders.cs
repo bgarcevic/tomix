@@ -103,6 +103,7 @@ internal static class HelpPlaceholders
         ["--workspace"] = "target",
         ["--workspace-auth"] = "method",
         ["--workspace-format"] = "format",
+        ["--workspace-id"] = "guid",
         ["--xmla"] = "file",
     };
 

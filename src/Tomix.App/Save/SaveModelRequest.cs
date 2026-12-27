@@ -1,3 +1,4 @@
+using Tomix.App.State;
 using Tomix.Core.Models;
 
 namespace Tomix.App.Save;
@@ -11,4 +12,5 @@ public sealed record SaveModelRequest(
     bool FixBpa = false,
     string[]? BpaRules = null,
     ModelReference? SyncTarget = null,
-    bool Force = false);
+    bool Force = false,
+    MirrorParameterEdits? ParameterEdits = null);

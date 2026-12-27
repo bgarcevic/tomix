@@ -36,6 +36,13 @@ public readonly record struct DaxClassifiedSpan(
 /// </summary>
 public static class DaxLanguage
 {
+    /// <summary>Canonical built-in function names and structural keywords used by editor completions.</summary>
+    public static IReadOnlyList<string> FunctionNames { get; } =
+        Array.AsReadOnly(Engine.DaxFunctions.FunctionNames.Order(StringComparer.Ordinal).ToArray());
+
+    public static IReadOnlyList<string> Keywords { get; } =
+        Array.AsReadOnly(Engine.DaxParser.LanguageKeywords.Order(StringComparer.Ordinal).ToArray());
+
     public static IReadOnlyList<DaxClassifiedSpan> Classify(string dax)
         => Engine.DaxClassifier.Classify(dax)
             .Select(span => new DaxClassifiedSpan(

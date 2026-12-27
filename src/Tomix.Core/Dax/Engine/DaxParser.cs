@@ -29,6 +29,9 @@ internal sealed class DaxParser(IReadOnlyList<DaxToken> tokens, string source, L
         "CALCULATIONGROUP", "CALCULATIONITEM", "ORDER", "START", "RETURN", "DENSIFY", "WITH"
     };
 
+    internal static IEnumerable<string> LanguageKeywords => StatementKeywords.Union(DefinitionKeywords)
+        .Concat(["AT", "BY", "ASC", "DESC", "IN", "NOT", "TRUE", "FALSE"]);
+
     public static DaxScript Parse(string source) => Parse(source, errors: null);
 
     /// <summary>Parses <paramref name="source"/>, adding each grammar error to <paramref name="errors"/> in source order.</summary>

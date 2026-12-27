@@ -58,7 +58,7 @@ internal sealed class McpSession : IAsyncDisposable
         var reference = model is null && server is null ? null : _host.Opener.Resolve(model, server, database);
         var key = reference is { IsLocalPath: true } ? Path.GetFullPath(reference.Value) : reference?.Value;
 
-        if (!string.IsNullOrWhiteSpace(key) && _registry.Find(key) is { } running)
+        if (!string.IsNullOrWhiteSpace(key) && _registry.Find(key, reference?.Database) is { } running)
         {
             if (_link is Remote { Entry: var current } && current == running)
                 return await _link.RequestAsync("session.status", [], cancellationToken);

@@ -20,8 +20,10 @@ local model path.
 | Option | Description |
 |--------|-------------|
 | `--local` | Attach to a Power BI Desktop instance running on this machine (Windows only). The instance's database (a GUID) is looked up and saved automatically. |
-| `--list` | List without connecting or changing the active connection. With a server (`tx connect <workspace> --list`): the semantic models on that workspace or endpoint, with compatibility level and last update. With `--local`: running Desktop instances (report name, endpoint, database). Works without a TTY; use `--output-format json` for scripts and agents. |
-| `--remote` | Pick a workspace and model interactively from your tenant (requires a TTY; sign in first with `tx auth login`). |
+| `--list` | List without changing the active connection. With a server, list its semantic models. With `--local`, list running Desktop instances. With `--remote`, list XMLA-capable workspaces. Use `--output-format json` for scripts and agents. |
+| `--remote` | Pick a workspace and model interactively from your tenant, or add `--list` for a non-interactive listing. Sign in first with `tx auth login`. |
+| `--workspace-id <guid>` | With `<server> --list`, pass the ID and corresponding endpoint from `--remote --list` to browse models through the Power BI REST API with an XMLA fallback. |
+| `--names-only` | With `<server> --list`, browse model names. A typed workspace name or public-cloud `myorg` Power BI endpoint uses the REST catalog when the name matches one XMLA-capable workspace. Other servers use XMLA. |
 | `-p, --profile <name>` | Connect through a saved profile. |
 | `--clear` | Forget the active connection. Add `--all` to forget it in every session (every repository, worktree, and `TOMIX_SESSION`); that asks for confirmation, so pass `--yes` in scripts. |
 | `-w, --workspace [target]` | Enable workspace mode: mirror saves between the primary source and a secondary target. No value = pick interactively. |
@@ -32,10 +34,12 @@ local model path.
 ```sh
 tx connect                          # show current
 tx connect --remote
+tx connect --remote --list --output-format json
 tx connect MyWorkspace Sales
 tx connect ./model.tmdl
 tx connect --local                  # Power BI Desktop (Windows only)
 tx connect MyWorkspace --list       # models on a workspace, no connect
+tx connect "Sales Workspace" --list --names-only --output-format json
 tx connect --local --list           # running Desktop instances, no connect
 tx connect localhost:56164          # a specific Desktop instance from the list
 tx connect ./model.tmdl -w MyWorkspace Sales
@@ -55,6 +59,11 @@ With `--output-format json` the listing is
 `{"server": "<endpoint>", "models": [{"name", "compatibilityLevel", "lastUpdate"}]}`
 inside the standard envelope; `compatibilityLevel` and `lastUpdate` are `null` when the
 server does not report them.
+
+The desktop pickers use `--names-only`. This form returns the same JSON shape with
+`null` metadata and uses XMLA when Power BI discovery is unavailable. If several
+workspaces share a name, use the matching `server` and `id` from `--remote --list`
+with `--workspace-id` to select the intended workspace.
 
 ## `deploy` — deploy to a workspace
 
@@ -113,6 +122,8 @@ script, so it neither previews nor asks.
 | `--bpa-rules <file>` | Additional BPA rule files for this deploy, alongside the built-in ruleset, `bpa.rules`, and `TOMIX_BPA_RULES`; they override those for the same rule ID. |
 | `--bpa-fail-on <error\|warning>` | Severity threshold for the BPA gate: error (default) or warning. Applies before the deploy and again after `--fix-bpa` fixes. Rules that cannot be evaluated count as error-severity findings. |
 | `-p, --profile <name>` | Use a saved remote profile for this deploy only. List profiles with `tx profile list`; create one with `tx profile set <name> -s <workspace> -d <database>`. |
+| `--parameter <name=value>` | Set a Power Query parameter for the configured remote mirror. Repeat for each override. |
+| `--clear-parameter <name>` | Restore the primary value for that parameter on the mirror and forget its override. Repeat for each name. |
 | `--rollback-on-error` | Check the deployed model before it is committed, and roll the deploy back when an object is in an error state. See [Rolling back a broken deploy](#rolling-back-a-broken-deploy). |
 | `--ci <github\|vsts>` | Print CI annotations to stderr for post-deploy errors and warnings. |
 
@@ -197,12 +208,25 @@ opted into deployment individually:
 | `--deploy-shared-expressions` | Overwrite the target's shared expressions (M parameters). Default keeps the target's values; expressions new in the source always deploy. |
 | `--deploy-roles` | Overwrite the target's security roles. Default keeps the target's roles untouched. |
 | `--deploy-role-members` | With `--deploy-roles`: also overwrite role members. Default keeps the target's membership even when role definitions deploy. |
-| `--deploy-full` | Overwrite everything from the source, including incremental-refresh partitions. Cannot be combined with the other `--deploy-*` flags. |
+| `--deploy-full` | Overwrite all deployable model settings and objects from the source, including incremental-refresh partitions. Cannot be combined with the other `--deploy-*` flags. |
 
-Preservation only applies to an existing target; the first deploy of a model always ships
-the full source. `--xmla` reads the target when any aspect is preserved so the generated
-script matches what a real deploy would execute — use `--deploy-full` to generate a script
-offline. Generated scripts never contain credentials: only a direct deploy carries
+An in-place deploy keeps the existing model's culture and collation, including
+with `--deploy-full`. A new database uses the source model's locale. Power Query's
+`sourceQueryCulture` and model translations continue to come from the source.
+
+When the source and destination match the configured local primary and remote mirror,
+`tx deploy` applies that pair's saved overrides, including when you name the same
+destination with `--server` and `--database` or with `--profile`.
+`--parameter` and `--clear-parameter` change individual values even on a granular
+deploy. Other shared expressions follow the usual deployment flags. The preview
+and generated script include your changes. Tomix remembers them once the server
+commits the deployment. A preview, script export or rollback leaves the saved
+selection intact. See [Workspace mode](../guides/connections.md#workspace-mode).
+
+`--xmla` reads the target when preserving target-owned objects. With
+`--deploy-full --xmla`, Tomix generates the script offline using the source locale.
+Use a direct deploy to retain an existing database’s locale when it differs.
+Generated scripts never contain credentials: only a direct deploy carries
 restricted connection-string information. On targets with `dataSource` objects (Azure AS,
 SSAS — Power BI and Fabric models keep connections in M instead), this means an `--xmla`
 script is **not** equivalent to a direct deploy: `createOrReplace` replaces each data
@@ -215,7 +239,7 @@ audit artifact there, not a deployment vehicle.
 tx deploy ./model.tmdl                                   # promote structure, keep target data and config
 tx deploy ./model.tmdl --deploy-roles                    # also push RLS definitions, keep members
 tx deploy ./model.tmdl --deploy-partitions               # push partitions, keep incremental-refresh data
-tx deploy ./model.tmdl --deploy-full                     # overwrite everything (first-deploy semantics)
+tx deploy ./model.tmdl --deploy-full                     # replace all deployable objects, including policy partitions
 ```
 
 !!! note "The preview reflects preservation"
@@ -234,8 +258,7 @@ tx deploy ./model.tmdl --deploy-full                     # overwrite everything 
     When the target database does not exist, there is nothing to compare against: the preview
     reports that the deploy creates it with the full source model.
 
-    `--xmla` still shows the raw payload rather than a diff, and remains the way to inspect
-    the exact TMSL that would be sent:
+    To inspect the generated TMSL for a deployment with default flags, run:
 
     ```sh
     tx deploy ./model.tmdl --xmla preview.xmla
@@ -283,6 +306,10 @@ relationships, calculation script, commit) in wall-clock time. With `--output-fo
 detail is in `tables[].processMs`, `tables[].partitions`, and `phases`; the CSV columns are
 unchanged. Power BI / Fabric delivers the trace a few seconds behind the refresh, so the summary
 can appear a little after the refresh itself finishes; the reported duration is the refresh's own.
+
+Press **Ctrl+C** in the terminal running `tx refresh` to request cancellation of that refresh on
+the server. The same shortcut works for a workspace mirror. A refresh that already committed
+keeps its processed data.
 
 Routine refreshes run straight away. The partition-risky variants preview first:
 `--refresh-type clearvalues` (wipes partition data), `--skip-refresh-policy` /
@@ -332,11 +359,14 @@ tx save [model] [options]
 | `--fix-bpa` / `--bpa-rules <file>` | Apply BPA rule fixes before saving, optionally with specific rule files. |
 | `--overwrite` | Replace an existing output file or directory. |
 | `--no-sync` | Skip the workspace mirror when workspace mode is active. |
+| `--parameter <name=value>` | Set and remember a Power Query parameter when syncing the local primary to its remote mirror. Repeat for each override. |
+| `--clear-parameter <name>` | Restore the primary value on sync and forget that override. Repeat for each name. |
 | `-f, --force` | In a live session (`tx interactive`, `tx ui`), write over changes made to the model's files outside it, instead of failing with `TOMIX_SESSION_STALE`. |
 
 ```sh
 tx save -s MyWorkspace -d Sales -o ./sales.tmdl          # download a deployed model
 tx save ./model.tmdl --serialization bim -o ./model.bim  # convert formats
+tx save --parameter Environment=sandbox                  # sync to the configured mirror
 ```
 
 ## `auth` — authentication
@@ -357,11 +387,13 @@ tx auth <login|logout|status>
 | `--certificate-password <source>` / `--certificate-password-file <file>` | Certificate password via stdin (`-`) or file; plain values on the command line are rejected. |
 | `-I, --identity` | Sign in with a managed identity (Azure-hosted; use `--username` for user-assigned). |
 | `--device-code` | Use the device-code flow instead of a local browser. |
+| `--select-account` | Show Microsoft's account picker for an interactive browser sign-in. A successful sign-in selects the account for subsequent Tomix connections. |
 | `--client-id <id>` | Override the Azure AD client id used for interactive/device-code sign-in. |
 | `--save` | Keep the service principal credentials for future sign-ins (default: true). `--save false` uses them for this login only. |
 
 ```sh
 tx auth login                          # interactive browser login
+tx auth login --select-account         # choose a different Microsoft account
 tx auth login --device-code            # no local browser (SSH, containers)
 
 # Service principal — secret from stdin (CI) or a file, never argv

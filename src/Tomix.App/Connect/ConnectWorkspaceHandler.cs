@@ -1,5 +1,7 @@
+using Tomix.App.Deploy;
 using Tomix.App.Diagnostics;
 using Tomix.App.Models;
+using Tomix.App.Mutations;
 using Tomix.Core.Diagnostics;
 using Tomix.Core.Models;
 using Tomix.Core.Results;
@@ -18,6 +20,47 @@ public sealed class ConnectWorkspaceHandler
 
     public ConnectWorkspaceHandler(IEnumerable<IModelProvider> providers)
         => _providers = providers.ToList();
+
+    /// <summary>Deploys the primary definition from disk to the reviewed mirror. An explicit
+    /// deployment replaces the source expressions of refresh policies as well as regular
+    /// partitions. Saving the live session uses its ordinary, partition-preserving sync.</summary>
+    public static async Task<TomixResult<ModelDeployResult>> DeployMirrorAsync(
+        IModelSessionSource savedModels, ModelReference primary, ModelReference mirror, bool overwrite,
+        CancellationToken cancellationToken, Action? onDeploying = null,
+        IReadOnlyDictionary<string, string>? parameterOverrides = null)
+    {
+        MutationProgress.Report("Reading the saved primary definition…");
+        try
+        {
+            return await ModelSessionRunner.RunAsync(savedModels, primary, async session =>
+            {
+                if (session is not IModelDeploySession deployer)
+                    return TomixResult<ModelDeployResult>.Fail("TOMIX_DEPLOY_UNSUPPORTED",
+                        "This model provider cannot deploy the saved definition.", exitCode: 2);
+
+                if (onDeploying is null)
+                    MutationProgress.Report($"Deploying the saved definition to {mirror.Database}…");
+                else
+                    onDeploying();
+                var request = new ModelDeployRequest(mirror.Value, mirror.Database, CreateOnly: !overwrite,
+                    Force: overwrite, Options: parameterOverrides is { Count: > 0 } ? ModelDeployOptions.Full with { MirrorParameters = parameterOverrides } : ModelDeployOptions.Full);
+                var result = await deployer.DeployAsync(request, cancellationToken);
+                var (diagnostics, failed) = DeployOperation.PostDeployDiagnostics(result);
+                return new TomixResult<ModelDeployResult>(!failed, result with { Server = ModelReference.DataSourceOf(result.Server) },
+                    diagnostics, failed ? 1 : 0);
+            }, cancellationToken);
+        }
+        catch (ModelLoadException ex)
+        {
+            return TomixResult<ModelDeployResult>.Fail("TOMIX_MODEL_LOAD_FAILED", ex.Message, exitCode: 2);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return TomixResult<ModelDeployResult>.Fail("TOMIX_DEPLOY_FAILED",
+                $"Could not deploy the saved definition to '{mirror.Database}': {ex.InnerException?.Message ?? ex.Message}",
+                hint: "Check the primary definition and write access to the mirror database.");
+        }
+    }
 
     /// <summary>
     /// Classifies the remote mirror target from the workspace's database list — one connect, which
@@ -53,6 +96,7 @@ public sealed class ConnectWorkspaceHandler
                     listed.ExitCode);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         return await ProbeByOpeningAsync(request, cancellationToken);
     }
 

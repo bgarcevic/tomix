@@ -269,7 +269,7 @@ public sealed class BpaRunHandler
                     {
                         outcome = await MutationLifecycle.CompleteAsync(
                             mutationSession, session, context, validationBaseline, "bpa-fix",
-                            $"bpa-fix {fixResult.FixesApplied} violations", cancellationToken);
+                            $"bpa-fix {fixResult.FixesApplied} violations", cancellationToken, _stores.MirrorParameters);
                     }
                     catch (SaveValidationBlockedException ex)
                     {

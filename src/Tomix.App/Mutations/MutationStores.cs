@@ -10,7 +10,8 @@ namespace Tomix.App.Mutations;
 public sealed record MutationStores(
     StagingStore Staging,
     Func<CliConnectionState?> ResolveSession,
-    Func<bool>? ValidateOnSave = null)
+    Func<bool>? ValidateOnSave = null,
+    MirrorParameterStore? MirrorParameters = null)
 {
     public bool ShouldValidateOnSave() => ValidateOnSave?.Invoke() ?? true;
 }

@@ -1,5 +1,5 @@
-using System.Reflection;
 using Microsoft.AnalysisServices;
+using static Tomix.Provider.Tom.Tests.XmlaResults;
 
 namespace Tomix.Provider.Tom.Tests;
 
@@ -100,41 +100,4 @@ public sealed class XmlaResultHelperTests
         Assert.Equal("first", errors[0]);
         Assert.Equal("second", errors[1]);
     }
-
-    // The AMO XMLA result types expose only non-public constructors (they are server-created), so
-    // the fixtures below use reflection to build them. This is the only way to unit-test extraction
-    // without a live Analysis Services connection.
-    private static XmlaResultCollection NewCollection(params XmlaMessage[] messages)
-    {
-        var collection = (XmlaResultCollection)Activator.CreateInstance(typeof(XmlaResultCollection), nonPublic: true)!;
-        if (messages.Length > 0)
-            AddResult(collection, messages);
-        return collection;
-    }
-
-    private static void AddResult(XmlaResultCollection collection, params XmlaMessage[] messages)
-    {
-        var result = (XmlaResult)Activator.CreateInstance(typeof(XmlaResult), nonPublic: true)!;
-        var addMessage = typeof(XmlaMessageCollection).GetMethod(
-            "Add", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        foreach (var message in messages)
-            addMessage!.Invoke(result.Messages, [message]);
-
-        typeof(XmlaResultCollection).GetMethod(
-            "Add", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(collection, [result]);
-    }
-
-    private static XmlaError NewError(string description)
-        => (XmlaError)CreateMessage(typeof(XmlaError), description);
-
-    private static XmlaWarning NewWarning(string description)
-        => (XmlaWarning)CreateMessage(typeof(XmlaWarning), description);
-
-    private static XmlaMessage CreateMessage(Type type, string description)
-        => (XmlaMessage)Activator.CreateInstance(
-            type,
-            bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance,
-            binder: null,
-            args: [0, description, null, null, null],
-            culture: null)!;
 }

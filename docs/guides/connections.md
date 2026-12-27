@@ -151,6 +151,20 @@ tx deploy --profile prod        # or use one-shot, without persisting
 override the copied active values. Profile activation validates the resolved
 local path or remote database before replacing the active session.
 
+## Deploy once from the desktop
+
+Open the saved local model and choose **Model → Deploy…**. Select a workspace or
+enter an XMLA server, then select an existing semantic model or enter a new
+database name. Expand **Parameter overrides** and select any Power Query parameters
+that need different values on this destination. For example, select `Environment` and enter `sandbox`
+to deploy a model whose local value is `production`. Choose **Preview deployment**
+to review the destination, parameter values and model changes. **Deploy** uses
+these overrides once. The local definition and saved mirror settings keep their
+original values. Unselected parameters follow the normal deployment rules.
+An existing destination keeps its values for matching parameters, and a new
+database takes its values from the saved model. Save any local edits you want
+to include before opening the preview.
+
 ## Workspace mode
 
 `-w/--workspace` mirrors saves between a primary source and a secondary
@@ -163,18 +177,47 @@ tx connect MyWorkspace Sales -w ./model.tmdl   # remote primary, local mirror
 tx connect ./model.tmdl -w                     # pick the target interactively
 ```
 
-A sync overwrites the mirror with the primary model, because the primary is the
-edited copy and preserving target objects would silently revert the edit. The
-one exception is incremental-refresh policy partitions: they are generated and
-processed on the service, so the mirror keeps them — and their processed data —
-even though the local model has none. `tx set <table>/RefreshPolicy` and `tx rm <table>/RefreshPolicy` are exempt from
-the exception: when they edit a refresh policy, the sync replaces the policy and
-its partitions in full, so the change actually lands. To force a complete
-overwrite of everything, deploy explicitly:
+A sync sends the edited primary definition to the mirror. With a local primary
+and a remote mirror, you can give individual Power Query parameters different
+values. In the desktop app, enter the destination in **Workspace mode**, expand
+**Mirror parameter overrides**, and check the parameters you want to change.
+Choose **Enable and deploy** or **Update and deploy**. On a mirror sync, checked
+parameters use their saved overrides and unchecked parameters use the primary's
+values. Uncheck an override and deploy again to restore the primary value there.
+
+The CLI and desktop use the same settings for each local model path, mirror server
+and database. With the local primary and remote mirror configured, you can choose
+individual overrides during a deploy or save.
 
 ```sh
-tx deploy -s MyWorkspace -d Sales --deploy-full
+tx deploy --parameter Environment=sandbox --parameter "WarehouseName=Sales QA"
+tx save --parameter "WarehouseName=Sales QA 2"
+tx save --clear-parameter Environment
 ```
+
+The second command keeps the `Environment` override. The third restores the
+primary's `Environment` on the mirror and keeps the new warehouse name. Use the
+parameter name as written in the model. The first `=` separates the name and
+value. For text, enter the value directly and quote the assignment in your shell
+if it contains spaces. Tomix validates values against the Power Query parameter
+types before writing. It remembers your selection after the mirror deployment
+commits. A failed sync can leave the primary saved with the previous mirror
+settings still in effect.
+
+Ordinary saves preserve incremental-refresh policy partitions and their
+processed data. Editing or removing the refresh policy replaces those partitions.
+To redeploy the full definition to the active mirror, including policy partitions,
+use the active connection as the destination:
+
+```sh
+tx deploy --deploy-full
+```
+
+Future saves and deploys reuse those values for the same pair. This includes
+deploys that explicitly name the configured mirror with `--server` and
+`--database` or a matching `--profile`. A separate deployment target uses its
+own deployment options. The parameter flags require a remote mirror and a save
+that syncs to it.
 
 Individual commands can skip the mirror with `--no-sync`. The mirror only
 applies to the session's primary model: a command addressed at an explicit

@@ -63,6 +63,7 @@ public sealed class McpCommandTests
         var tools = run.Result(2)["tools"]!.AsArray();
         Assert.NotEmpty(tools);
         Assert.All(tools, tool => Assert.Equal(true, (bool?)tool!["annotations"]!["readOnlyHint"]));
+        Assert.Contains(tools, tool => (string?)tool!["name"] == "query_run");
         Assert.DoesNotContain(tools, tool => (string?)tool!["name"] is "object_set" or "session_save" or "session_undo");
         Assert.Equal("Sales/Amount", (string?)run.Tool(3)["data"]!["path"]);
         Assert.Equal(-32602, (int)run.Error(4)["code"]!);

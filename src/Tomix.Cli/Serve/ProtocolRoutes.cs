@@ -60,7 +60,7 @@ internal static class ProtocolRoutes
         "save", "saveTo", "stage", "revert", "fix", "pathsOnly", "ci", "noMultiline", "help"
     };
 
-    /// <summary>Accepted by every method and not passed on: <c>$/progress</c> reporting is not built yet.</summary>
+    /// <summary>Protocol metadata. CLI argument routing skips it.</summary>
     private const string ProgressToken = "progressToken";
 
     /// <summary>

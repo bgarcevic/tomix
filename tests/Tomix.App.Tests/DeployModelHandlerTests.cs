@@ -5,6 +5,7 @@ using Tomix.Core.Configuration;
 using Tomix.Core.Models;
 using Tomix.Core.Properties;
 using Tomix.Core.Results;
+using Tomix.Core.Rules;
 
 namespace Tomix.App.Tests;
 
@@ -139,42 +140,194 @@ public sealed class DeployModelHandlerTests
         Assert.Equal(2, result.ExitCode);
     }
 
-    /// <summary>
-    /// A local active connection with a remote workspace-mode mirror (the edit-locally,
-    /// deploy-to-workspace workflow) must resolve the mirror as the deploy target instead of
-    /// failing with TOMIX_DEPLOY_NO_TARGET, matching refresh's target resolution.
-    /// </summary>
-    [Fact]
-    public async Task HandleAsync_LocalSessionWithRemoteMirror_TargetsMirror()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Reporting")]
+    [InlineData("Other database")]
+    public async Task WorkspaceDeploy_OnlyUsesMirrorParametersForTheReviewedDestination(string? explicitDatabase)
     {
-        var session = new Tomix.App.State.CliConnectionState(
-            Server: null,
-            Database: "Bosteder",
-            Model: "samples/basic-tmdl",
-            Auth: null,
-            Local: true,
-            Profile: null,
-            Workspace: "powerbi://api.powerbi.com/v1.0/myorg/sandbox");
+        using var config = new TempConfigDir();
+        var primary = new ModelReference(config.CreateSubdirectory("model"));
+        var mirror = ModelReference.Remote(ModelReference.NormalizeEndpoint("Sandbox"), "Reporting");
+        config.State.SaveCurrentSession(new CliConnectionState(null, mirror.Database, primary.Value, null,
+            Local: true, Profile: null, Workspace: mirror.Value));
+        config.State.MirrorParameters.Write(primary, mirror, new Dictionary<string, string> { ["Environment"] = "sandbox" });
 
-        var handler = new DeployModelHandler([new StubDeployProvider()], TestState, () => session);
-        var result = await handler.HandleAsync(
-            new DeployModelRequest(
-                new ModelReference("samples/basic-tmdl"),
-                Server: null,
-                Database: null,
-                Profile: null,
-                CreateOnly: false,
-                SkipBpa: true,
-                FixBpa: false,
-                BpaRules: null,
-                XmlaOutput: null,
-                Ci: null),
-            CancellationToken.None);
+        var session = new StubDeployOnlySession();
+        var handler = new DeployModelHandler([new StubDeployOnlyProvider(session)], config.State);
+        var request = PreviewRequest() with
+        {
+            Model = primary,
+            Server = explicitDatabase is null ? null : mirror.Value,
+            Database = explicitDatabase,
+            DeployOptions = ModelDeployOptions.Full
+        };
+        await using var deployment = await handler.OpenAsync(request, CancellationToken.None);
+        Assert.True((await deployment.PreviewAsync(CancellationToken.None)).Success);
+        Assert.True((await deployment.ApplyAsync(CancellationToken.None)).Success);
 
-        Assert.True(result.Success);
-        Assert.Equal("powerbi://api.powerbi.com/v1.0/myorg/sandbox", result.Data!.Server);
-        Assert.Equal("Bosteder", result.Data.Database);
+        foreach (var outbound in new[] { session.PlannedRequest, session.DeployedRequest })
+        {
+            Assert.NotNull(outbound);
+            Assert.Equal(mirror.Value, outbound.Server);
+            Assert.Equal(explicitDatabase ?? mirror.Database, outbound.Database);
+            Assert.Equal(explicitDatabase is null or "Reporting" ? "sandbox" : null,
+                outbound.Options?.MirrorParameters?.GetValueOrDefault("Environment"));
+        }
     }
+
+    [Theory]
+    [InlineData("preview", false, true)]
+    [InlineData("script", false, true)]
+    [InlineData("deployed", true, true)]
+    [InlineData("validation failed after commit", true, false)]
+    [InlineData("rolled back", false, false)]
+    [InlineData("deployment failed", false, false)]
+    public async Task WorkspaceDeploy_OnlyRemembersThePatchWhenTheMirrorWasUpdated(string outcome, bool remembered, bool success)
+    {
+        using var config = new TempConfigDir();
+        var (primary, mirror) = ConfigureMirror(config);
+        config.State.SaveProfiles(new Dictionary<string, CliProfile>
+        {
+            ["sandbox"] = new("sandbox", "Sandbox", mirror.Database, null, null, null)
+        });
+        var store = config.State.MirrorParameters;
+        var original = new Dictionary<string, string> { ["Kept"] = "previous", ["Reset"] = "previous", ["Removed"] = "previous" };
+        store.Write(primary, mirror, original);
+        var snapshot = new ModelSnapshot("Reporting", 1601, [TextParameter("New"), TextParameter("Kept"), TextParameter("Reset"), TextParameter("Default")]);
+        var session = new StubDeployOnlySession(snapshot)
+        {
+            Result = outcome switch
+            {
+                "rolled back" => new("Sandbox", "Reporting", ModelDeployResult.RolledBack, 1),
+                "validation failed after commit" => new("Sandbox", "Reporting", "updated", 1,
+                    new DeployValidation([new(RuleSeverity.Error, "Measure", "Total", "SemanticError", null)])),
+                _ => null
+            },
+            FailDeploy = outcome == "deployment failed"
+        };
+        var handler = new DeployModelHandler([new StubDeployOnlyProvider(session)], config.State);
+        var edits = new MirrorParameterEdits(new Dictionary<string, string> { ["New"] = "new value" }, ["Reset", "Removed", "Default"]);
+        var request = PreviewRequest() with
+        {
+            Model = primary,
+            Server = null,
+            Database = null,
+            Profile = "sandbox",
+            ParameterEdits = edits,
+            Preview = outcome == "preview",
+            XmlaOutput = outcome == "script" ? "-" : null
+        };
+        var result = await handler.HandleAsync(request, CancellationToken.None);
+        Assert.Equal(success, result.Success);
+        var outbound = session.PlannedRequest ?? session.ScriptedRequest ?? session.DeployedRequest;
+        Assert.NotNull(outbound);
+        var patched = new Dictionary<string, string> { ["Kept"] = "previous", ["New"] = "new value" };
+        Assert.Equal(patched, outbound.Options!.MirrorParameters);
+        Assert.Equal(["Reset", "Default"], outbound.Options.RestoredMirrorParameters);
+        Assert.Equal(remembered ? patched : original, store.Read(primary, mirror).Values);
+    }
+
+    [Theory]
+    [InlineData("different server")]
+    [InlineData("different database")]
+    [InlineData("different primary")]
+    [InlineData("remote primary")]
+    [InlineData("unrelated inferred database")]
+    public async Task WorkspaceDeploy_RejectsParameterEditsOutsideTheConfiguredPair(string mismatch)
+    {
+        using var config = new TempConfigDir();
+        var (primary, mirror) = ConfigureMirror(config);
+        var snapshot = new ModelSnapshot("Reporting", 1601, [TextParameter("New")],
+            new Dictionary<string, string> { [PropertyBagKeys.DatabaseName] = "Other" });
+        var session = new StubDeployOnlySession(snapshot);
+        var handler = new DeployModelHandler([new StubDeployOnlyProvider(session)], config.State);
+        var request = PreviewRequest() with
+        {
+            Model = mismatch switch
+            {
+                "different primary" => new(config.CreateSubdirectory("other")),
+                "remote primary" => mirror,
+                _ => primary
+            },
+            Server = mismatch == "different server" ? "Different" : "Sandbox",
+            Database = mismatch switch { "unrelated inferred database" => null, "different database" => "Other", _ => mirror.Database },
+            ParameterEdits = new(new Dictionary<string, string> { ["New"] = "test" }, [])
+        };
+        var result = await handler.HandleAsync(request, CancellationToken.None);
+        Assert.False(result.Success);
+        Assert.Equal("TOMIX_MIRROR_PARAMETER_TARGET", Assert.Single(result.Diagnostics).Code);
+        Assert.Null(session.PlannedRequest);
+        Assert.False(session.DeployCalled);
+        Assert.Empty(config.State.MirrorParameters.Read(primary, mirror).Values);
+    }
+
+    [Fact]
+    public async Task WorkspaceDeploy_StalePreviewCannotOverwriteNewMirrorSettings()
+    {
+        using var config = new TempConfigDir();
+        var (primary, mirror) = ConfigureMirror(config);
+        var snapshot = new ModelSnapshot("Reporting", 1601, [TextParameter("Environment")],
+            new Dictionary<string, string> { [PropertyBagKeys.DatabaseId] = mirror.Database! });
+        var session = new StubDeployOnlySession(snapshot);
+        var handler = new DeployModelHandler([new StubDeployOnlyProvider(session)], config.State);
+        var edits = new MirrorParameterEdits(new Dictionary<string, string> { ["Environment"] = "proposed" }, []);
+        await using var deployment = await handler.OpenAsync(PreviewRequest() with
+        {
+            Model = primary,
+            Server = "Sandbox",
+            Database = null,
+            ParameterEdits = edits
+        }, CancellationToken.None);
+        Assert.True((await deployment.PreviewAsync(CancellationToken.None)).Success);
+        var other = new Dictionary<string, string> { ["Environment"] = "from another deployment" };
+        config.State.MirrorParameters.Write(primary, mirror, other);
+        Assert.False((await deployment.ApplyAsync(CancellationToken.None)).Success);
+        Assert.False(session.DeployCalled);
+        Assert.Equal(other, config.State.MirrorParameters.Read(primary, mirror).Values);
+    }
+
+    [Theory]
+    [InlineData(false, "TOMIX_MIRROR_PARAMETER_INVALID")]
+    [InlineData(true, "TOMIX_WORKSPACE_SETTINGS_FAILED")]
+    public async Task WorkspaceDeploy_BadSettingsAndInvalidParametersFailBeforeSendingAPlan(bool corruptSettings, string diagnostic)
+    {
+        using var config = new TempConfigDir();
+        var (primary, mirror) = ConfigureMirror(config);
+        config.State.MirrorParameters.Write(primary, mirror, new Dictionary<string, string> { ["Kept"] = "previous" });
+        if (corruptSettings)
+        {
+            var path = Assert.Single(Directory.GetFiles(config.Combine("mirror-parameters"), "*.json"));
+            File.WriteAllText(path, "[]");
+        }
+        var session = new StubDeployOnlySession(new ModelSnapshot("Reporting", 1601, [TextParameter("Kept")]));
+        var handler = new DeployModelHandler([new StubDeployOnlyProvider(session)], config.State);
+        var result = await handler.HandleAsync(PreviewRequest() with
+        {
+            Model = primary,
+            Server = null,
+            Database = null,
+            ParameterEdits = new(new Dictionary<string, string> { ["Unknown"] = "private-value" }, [])
+        }, CancellationToken.None);
+        Assert.False(result.Success);
+        var error = Assert.Single(result.Diagnostics);
+        Assert.Equal(diagnostic, error.Code);
+        Assert.DoesNotContain("private-value", error.Message);
+        Assert.Null(session.PlannedRequest);
+        Assert.False(session.DeployCalled);
+    }
+
+    private static (ModelReference Primary, ModelReference Mirror) ConfigureMirror(TempConfigDir config)
+    {
+        var primary = new ModelReference(config.CreateSubdirectory("model"));
+        var mirror = ModelReference.Remote(ModelReference.NormalizeEndpoint("Sandbox"), "Reporting");
+        config.State.SaveCurrentSession(new CliConnectionState(null, mirror.Database, primary.Value, null,
+            Local: true, Profile: null, Workspace: mirror.Value));
+        return (primary, mirror);
+    }
+
+    private static ModelObject TextParameter(string name) =>
+        new(name, ModelObjectKind.Expression, $"Expressions/{name}", "M", "\"default\" meta [IsParameterQuery=true, Type=\"Text\"]", null, false, null, []);
 
     [Fact]
     public async Task HandleAsync_ReturnsFail_WhenRoleMembersWithoutRoles()
@@ -1102,9 +1255,14 @@ public sealed class DeployModelHandlerTests
     /// and whose snapshot carries an empty role so BPA rules fire. Tracks whether deploy was
     /// reached so the gate-failure test can assert the deploy never happened.
     /// </summary>
-    private sealed class StubDeployOnlySession : IModelSession, IModelDeploySession
+    private sealed class StubDeployOnlySession(ModelSnapshot? snapshot = null) : IModelSession, IModelDeploySession
     {
-        public bool DeployCalled { get; private set; }
+        public ModelDeployRequest? PlannedRequest { get; private set; }
+        public ModelDeployRequest? ScriptedRequest { get; private set; }
+        public ModelDeployRequest? DeployedRequest { get; private set; }
+        public bool DeployCalled => DeployedRequest is not null;
+        public ModelDeployResult? Result { get; init; }
+        public bool FailDeploy { get; init; }
 
         public string SourcePath => "";
 
@@ -1112,24 +1270,32 @@ public sealed class DeployModelHandlerTests
             => Task.FromResult(new ModelSummary("stub", 1601, 3, 12, 4, 2, 0));
 
         public Task<ModelSnapshot> GetSnapshotAsync(CancellationToken _)
-            => Task.FromResult(new ModelSnapshot("stub", 1601, [EmptyRole()]));
+            => Task.FromResult(snapshot ?? new ModelSnapshot("stub", 1601, [EmptyRole()]));
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
         public Task<ModelDeployResult> DeployAsync(ModelDeployRequest request, CancellationToken ct)
         {
-            DeployCalled = true;
-            return Task.FromResult(new ModelDeployResult(request.Server, request.Database ?? "stub", "created", 42));
+            DeployedRequest = request;
+            if (FailDeploy)
+                throw new InvalidOperationException("Deploy failed.");
+            return Task.FromResult(Result ?? new ModelDeployResult(request.Server, request.Database ?? "stub", "created", 42));
         }
 
         public Task<string> GenerateScriptAsync(ModelDeployRequest request, CancellationToken ct)
-            => Task.FromResult($"{{\"createOrReplace\":{{\"object\":{{\"database\":\"{request.Database ?? "stub"}\"}},\"database\":{{\"name\":\"{request.Database ?? "stub"}\",\"compatibilityLevel\":1601}}}}}}");
+        {
+            ScriptedRequest = request;
+            return Task.FromResult($"{{\"createOrReplace\":{{\"object\":{{\"database\":\"{request.Database ?? "stub"}\"}},\"database\":{{\"name\":\"{request.Database ?? "stub"}\",\"compatibilityLevel\":1601}}}}}}");
+        }
 
         public Task<ModelDeployPlan> GeneratePlanAsync(ModelDeployRequest request, CancellationToken ct)
-            => Task.FromResult(new ModelDeployPlan(
+        {
+            PlannedRequest = request;
+            return Task.FromResult(new ModelDeployPlan(
                 TargetExists: true,
                 new ModelSnapshot("stub", 1601, []),
                 new ModelSnapshot("stub", 1601, [])));
+        }
 
         private static ModelObject EmptyRole()
             => new("Empty", ModelObjectKind.Role, "Roles/Empty",

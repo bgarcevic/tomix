@@ -158,8 +158,9 @@ include their endpoint columns, cardinality, `crossFilteringBehavior`, and
 `isActive`; roles include `modelPermission` and `rlsExpression`; shared
 expressions include `expression`, `kind`, and `remoteParameterName`; DAX
 functions include `expression` and `isHidden`. The model root has its own
-path — `tx get .` reports the compatibility level, `culture`,
-`defaultMode`, and the other model-level scalars (for object counts, see
+path. `tx get .` reports `databaseName`, `databaseId`, `compatibilityMode`,
+and `defaultPowerBIDataSourceVersion` alongside `compatibilityLevel`,
+`culture`, `defaultMode`, and the other model-level scalars (for object counts, see
 [`summary`](#summary-what-is-this-model)). Object
 annotations are appended as `annotation:<name>` entries in text and JSON
 output, followed by translations as `translation:<culture>/<property>`

@@ -780,8 +780,8 @@ without `shutdown`. When the client disconnects (the end of stdin), the server
 discards unsaved changes, says so in its log, and exits 0. Ctrl+C (or SIGTERM)
 does the same and exits 130 (143), even while the client keeps stdin open. Requests run one at
 a time in arrival order; `$/cancelRequest` cancels one that is waiting or
-running. `initialize` lists the methods this version serves: `query.run` and
-`$/progress` are in the spec but not served yet.
+running. `initialize` lists the supported methods and notifications. Clients
+can request workspace setup stages and live table activity during a model refresh.
 
 ```sh
 tx serve ./model
@@ -851,10 +851,14 @@ offers to reload them or keep the session's version, and `tx save` from any
 client fails with `TOMIX_SESSION_STALE` until one of the two is chosen
 (`tx save --force` keeps the session's version), as in `tx interactive`.
 
-The page is a small companion view for now: the model, its unsaved state, who
-else is connected, an activity feed of every client's changes, and Undo, Redo
-and Save. The full tomix UI replaces it. In the Claude desktop app, open the
-URL in the built-in browser pane to keep the page next to the agent.
+With the desktop editor bundle installed, the page opens the model explorer, measure
+editor, queries and session changes. The Electron desktop app and the browser page
+use the same editing session. Queries require a server-backed session and run against
+its saved definition.
+
+Without the bundle, the embedded companion page shows the model, its unsaved state,
+connected clients and their changes, with Undo, Redo and Save. Open the printed
+URL in a browser to follow another client's edits.
 
 ## `mcp` — give AI agents a session as tools
 
@@ -901,6 +905,7 @@ Other harnesses take the same command in their MCP configuration:
 | `model_summary`, `model_tree` | Counts of the model's objects; its objects one level at a time | no |
 | `object_get`, `object_find`, `deps_get` | As `tx get`, `tx find` and `tx deps` | no |
 | `dax_check`, `bpa_run` | As `tx validate` and `tx bpa run` | no |
+| `query_run` | Run DAX or DMV text on the saved server model or workspace mirror and share the result with connected desktop editors | no |
 | `object_add`, `object_set`, `object_move`, `object_remove`, `model_replace` | As `tx add`, `tx set`, `tx mv`, `tx rm` and `tx replace` | yes |
 | `dax_format`, `bpa_fix` | As `tx format` and `tx bpa run --fix` | yes |
 | `transaction_begin`, `transaction_commit`, `transaction_rollback` | Group edits into one labelled undo step | yes |

@@ -33,15 +33,15 @@ internal static class ConnectPrompts
         IWorkspaceCatalog catalog,
         CancellationToken cancellationToken)
     {
-        var workspaces = await console.Status()
+        var listing = await console.Status()
             .Spinner(Spectre.Console.Spinner.Known.Dots)
             .StartAsync(
                 "Listing workspaces (api.powerbi.com)...",
-                _ => catalog.ListWorkspacesAsync(cancellationToken))
+                _ => ConnectWorkspaceListResult.ReadAsync(catalog, cancellationToken))
             .ConfigureAwait(false);
 
-        var xmlaCapable = workspaces.Where(w => w.IsOnDedicatedCapacity).ToList();
-        var hidden = workspaces.Count - xmlaCapable.Count;
+        var xmlaCapable = listing.Workspaces;
+        var hidden = listing.HiddenCount;
         if (hidden > 0)
             console.MarkupLine(Styling.Muted(
                 $"Hidden {hidden} workspace(s) without XMLA capacity (Premium/PPU only)."));

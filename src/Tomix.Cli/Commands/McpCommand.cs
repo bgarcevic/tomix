@@ -1,6 +1,5 @@
 using System.CommandLine;
 using System.Net.WebSockets;
-using Tomix.App.State;
 using Tomix.Cli.Interactive;
 using Tomix.Cli.Serve;
 using Tomix.Core.Models;
@@ -18,9 +17,7 @@ internal sealed class McpCommand : ICommandModule
     /// <summary>Streams a test drives the server through in place of stdin and stdout.</summary>
     internal static readonly AsyncLocal<(Stream Input, Stream Output)?> TestStreams = new();
 
-    private readonly IReadOnlyList<IModelProvider> _providers;
-    private readonly CliStateStore _state;
-    private readonly StagingStore _staging;
+    private readonly SessionOpener _opener;
     private readonly string _version;
     private readonly Func<SessionScope?, IEnumerable<Command>, RootCommand> _buildSessionRoot;
     private readonly LiveRegistry _registry;
@@ -30,17 +27,13 @@ internal sealed class McpCommand : ICommandModule
     /// <param name="registry">Where <c>tx ui</c> records live sessions; the user's by default.</param>
     /// <param name="connect">Connects to a <c>tx ui</c>'s session; over its WebSocket by default.</param>
     public McpCommand(
-        IReadOnlyList<IModelProvider> providers,
-        CliStateStore state,
-        StagingStore staging,
+        SessionOpener opener,
         string version,
         Func<SessionScope?, IEnumerable<Command>, RootCommand> buildSessionRoot,
         LiveRegistry? registry = null,
         Func<LiveEntry, CancellationToken, Task<WebSocket>>? connect = null)
     {
-        _providers = providers;
-        _state = state;
-        _staging = staging;
+        _opener = opener;
         _version = version;
         _buildSessionRoot = buildSessionRoot;
         _registry = registry ?? LiveRegistry.Default;
@@ -83,7 +76,6 @@ internal sealed class McpCommand : ICommandModule
             });
             cancellationToken = stop.Token;
 
-            var opener = new SessionOpener(_providers, _state, _staging);
             var logPath = parseResult.GetValue(logOption);
             await using var logFile = logPath is null ? null : new StreamWriter(logPath, append: true) { AutoFlush = true };
             var log = TextWriter.Synchronized(logFile ?? Console.Error);
@@ -93,13 +85,13 @@ internal sealed class McpCommand : ICommandModule
             LiveEntry? running = null;
             if ((GlobalOptions.ModelValue(parseResult) ?? parseResult.GetValue(modelArgument)) is { Length: > 0 } model)
             {
-                var reference = opener.Resolve(model, null, null);
-                running = _registry.Find(reference.Value);
+                var reference = _opener.Resolve(model, null, null);
+                running = _registry.Find(reference.Value, reference.Database);
                 if (running is null)
                 {
                     try
                     {
-                        (session, var openExit) = await opener.OpenAsync(parseResult, reference, cancellationToken);
+                        (session, var openExit) = await _opener.OpenAsync(parseResult, reference, cancellationToken);
                         if (session is null)
                             return openExit;
                     }
@@ -113,7 +105,7 @@ internal sealed class McpCommand : ICommandModule
             // stdout carries only MCP messages: anything else written to the console goes to the
             // log, and nothing reads the console's stdin, which is the client's.
             using var routing = ConsoleRouting.Install(log);
-            var mcp = new McpSession(new SessionHost(_buildSessionRoot, opener, log, session), _registry, _connect, running);
+            var mcp = new McpSession(new SessionHost(_buildSessionRoot, _opener, log, session), _registry, _connect, running);
             try
             {
                 var tools = McpTools.Build((RootCommand)parseResult.RootCommandResult.Command, parseResult.GetValue(readOnlyOption));

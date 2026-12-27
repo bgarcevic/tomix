@@ -80,6 +80,7 @@ internal sealed class SaveCommand : ICommandModule
             noSyncOption,
             forceOption
         };
+        var parameterOptions = MirrorParameterOptions.AddTo(command);
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
@@ -117,12 +118,14 @@ internal sealed class SaveCommand : ICommandModule
 
             // The mirror only applies when the model being saved is the session's primary —
             // a one-shot save of an explicit -s/-d source must not deploy over the mirror.
-            var syncTarget = noSync ? null : resolver.ResolveSyncTarget(reference);
+            var remoteWorkspace = _session?.ReviewedRemoteWorkspace ?? false;
+            var syncTarget = noSync ? null : _session?.ReviewedMirror ?? resolver.ResolveSyncTarget(reference, out remoteWorkspace);
+            var mirrorParameters = remoteWorkspace && syncTarget is not null ? _state.MirrorParameters : null;
 
             var quiet = parseResult.GetValue(GlobalOptions.Quiet);
             var result = await CliSpinner.RunAsync(
                 "Saving model...",
-                () => (_session is null ? new SaveModelHandler(_providers, _httpClient) : new SaveModelHandler(_session.Source, _httpClient)).HandleAsync(
+                () => (_session is null ? new SaveModelHandler(_providers, _httpClient, mirrorParameters: mirrorParameters) : new SaveModelHandler(_session.Source, _httpClient, mirrorParameters: mirrorParameters)).HandleAsync(
                     new SaveModelRequest(
                         reference,
                         outputPath,
@@ -132,7 +135,8 @@ internal sealed class SaveCommand : ICommandModule
                         fixBpa,
                         bpaRules,
                         syncTarget,
-                        parseResult.GetValue(forceOption)),
+                        parseResult.GetValue(forceOption),
+                        parameterOptions.Read(parseResult)),
                     cancellationToken),
                 suppress: quiet || OutputFormats.IsJson(formatValue) || OutputFormats.IsCsv(formatValue));
 

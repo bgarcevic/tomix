@@ -16,7 +16,8 @@ public sealed record AuthState(
     string? TenantId,
     string? ClientId,
     string? Endpoint,
-    DateTimeOffset? ExpiresOn);
+    DateTimeOffset? ExpiresOn,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HomeAccountId = null);
 
 internal sealed partial class AuthStateStore
 {

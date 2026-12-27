@@ -45,8 +45,8 @@ are never references, `#table`-style built-ins are skipped, and quoted identifie
 unquoted (`#"Sales Rows"` is `Sales Rows`). `tx rm` uses it to find queries that read a shared
 expression.
 
-`error` is `{"kind":"lex"|"parse"|"internal","message","line","column"}` with 1-based `line` and
-`column`, both `null` when the error has no position (for example, empty input). `newlineLiteral`
+`error` includes the kind, parser code, message and 1-based display positions. Its `start` and
+`length` locate the offending text in UTF-16 code units. Unavailable positions are `null`. `newlineLiteral`
 defaults to `"\n"`. Formatted text ends with a newline; the host decides whether to trim it.
 
 ## What the build changes

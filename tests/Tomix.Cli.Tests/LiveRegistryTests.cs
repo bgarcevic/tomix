@@ -31,6 +31,21 @@ public sealed class LiveRegistryTests
     }
 
     [Fact]
+    public void DatabasesOnTheSameEndpointHaveSeparateSessions()
+    {
+        using var dir = new TempDir();
+        var registry = new LiveRegistry(dir.Path, _ => true);
+        const string endpoint = "powerbi://api.powerbi.com/v1.0/myorg/Sales";
+        using var first = registry.Register(new LiveEntry(endpoint, 42, 5100, "a", Started, "Sales"));
+        using var second = registry.Register(new LiveEntry(endpoint, 43, 5101, "b", Started, "Forecast"));
+
+        Assert.Equal(42, registry.Find(endpoint, "sales")?.ProcessId);
+        Assert.Equal(43, registry.Find(endpoint, "Forecast")?.ProcessId);
+        Assert.Null(registry.Find(endpoint, "Other"));
+        Assert.Null(registry.Find(endpoint));
+    }
+
+    [Fact]
     public void TheFile_HoldsWhatAnotherToolNeedsToConnect()
     {
         using var dir = new TempDir();

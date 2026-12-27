@@ -31,6 +31,10 @@ public interface ILiveModelSession : IModelSession
     /// <see cref="SessionState.Stale"/> session can also be dirty.</summary>
     bool IsDirty { get; }
 
+    /// <summary>Table names by stable ID at the last open, reload or in-place save.
+    /// Null when the provider cannot track the saved definition.</summary>
+    IReadOnlyDictionary<ObjectId, string>? SavedTableNames => null;
+
     /// <summary>The version of the last committed transaction; <c>0</c> right after open.
     /// Increases by exactly one per committed transaction, undo and redo included.</summary>
     long Version { get; }

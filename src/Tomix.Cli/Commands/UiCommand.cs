@@ -2,7 +2,6 @@ using System.CommandLine;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Tomix.App.Models;
-using Tomix.App.State;
 using Tomix.Cli.Interactive;
 using Tomix.Cli.Output;
 using Tomix.Cli.Serve;
@@ -19,9 +18,7 @@ namespace Tomix.Cli.Commands;
 /// </summary>
 internal sealed class UiCommand : ICommandModule
 {
-    private readonly IReadOnlyList<IModelProvider> _providers;
-    private readonly CliStateStore _state;
-    private readonly StagingStore _staging;
+    private readonly SessionOpener _opener;
     private readonly string _version;
     private readonly Func<SessionScope?, IEnumerable<Command>, RootCommand> _buildSessionRoot;
     private readonly LiveRegistry _registry;
@@ -31,17 +28,13 @@ internal sealed class UiCommand : ICommandModule
     /// <param name="registry">Where live sessions are recorded; the user's by default.</param>
     /// <param name="openBrowser">Opens a URL, returning whether it could; the system browser by default.</param>
     public UiCommand(
-        IReadOnlyList<IModelProvider> providers,
-        CliStateStore state,
-        StagingStore staging,
+        SessionOpener opener,
         string version,
         Func<SessionScope?, IEnumerable<Command>, RootCommand> buildSessionRoot,
         LiveRegistry? registry = null,
         Func<string, bool>? openBrowser = null)
     {
-        _providers = providers;
-        _state = state;
-        _staging = staging;
+        _opener = opener;
         _version = version;
         _buildSessionRoot = buildSessionRoot;
         _registry = registry ?? LiveRegistry.Default;
@@ -97,9 +90,8 @@ internal sealed class UiCommand : ICommandModule
 
         command.SetAction(async (parseResult, cancellationToken) =>
         {
-            var opener = new SessionOpener(_providers, _state, _staging);
             var explicitModel = GlobalOptions.ModelValue(parseResult) ?? parseResult.GetValue(modelArgument);
-            if (!opener.TryResolve(parseResult, explicitModel, out var reference, out _, out var resolveExit))
+            if (!_opener.TryResolve(parseResult, explicitModel, out var reference, out _, out var resolveExit))
                 return resolveExit;
             // Registered by its full path: a process in another folder must find the same model.
             if (reference.IsLocalPath)
@@ -108,7 +100,7 @@ internal sealed class UiCommand : ICommandModule
             var open = parseResult.GetValue(openOption);
 
             // One session per model: a second 'tx ui' hands out the running one.
-            if (!string.IsNullOrWhiteSpace(reference.Value) && _registry.Find(reference.Value) is { } running)
+            if (!string.IsNullOrWhiteSpace(reference.Value) && _registry.Find(reference.Value, reference.Database) is { } running)
             {
                 var runningUrl = PageUrl(running.BaseUrl, running.Token);
                 Announce(Console.Out, json, runningUrl, running.Port, running.Model, running.ProcessId, joined: true);
@@ -119,19 +111,22 @@ internal sealed class UiCommand : ICommandModule
                 return 0;
             }
 
-            var (session, openExit) = await opener.OpenAsync(parseResult, reference, cancellationToken);
+            var (session, openExit) = await _opener.OpenAsync(parseResult, reference, cancellationToken);
             if (session is null)
                 return openExit;
 
             var logPath = parseResult.GetValue(logOption);
             await using var logFile = logPath is null ? null : new StreamWriter(logPath, append: true) { AutoFlush = true };
             var log = TextWriter.Synchronized(logFile ?? TextWriter.Null);
-            var host = new SessionHost(_buildSessionRoot, opener, log, session);
+            var host = new SessionHost(_buildSessionRoot, _opener, log, session);
             var token = UiHost.NewToken();
             UiHost endpoint;
             try
             {
-                endpoint = await WebEndpoint.StartAsync(host, _version, parseResult.GetValue(portOption), token, cancellationToken);
+                var webRoot = Environment.GetEnvironmentVariable("TOMIX_DESKTOP_WEB_ROOT")
+                    ?? Path.Combine(AppContext.BaseDirectory, "desktop-web");
+                endpoint = await WebEndpoint.StartAsync(host, _version, parseResult.GetValue(portOption), token, cancellationToken,
+                    webRoot: webRoot);
             }
             catch (IOException ex)
             {
@@ -153,7 +148,7 @@ internal sealed class UiCommand : ICommandModule
             await using (endpoint)
             {
                 using var registration = _registry.Register(
-                    new LiveEntry(session.Reference.Value, Environment.ProcessId, endpoint.Port, token, DateTimeOffset.UtcNow));
+                    new LiveEntry(session.Reference.Value, Environment.ProcessId, endpoint.Port, token, DateTimeOffset.UtcNow, session.Reference.Database));
                 var url = PageUrl(endpoint.BaseUrl, token);
                 var grace = parseResult.GetValue(graceOption);
                 Announce(stdout, json, url, endpoint.Port, session.Reference.Value, Environment.ProcessId, joined: false);

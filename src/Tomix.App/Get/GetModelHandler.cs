@@ -141,11 +141,8 @@ public sealed class GetModelHandler
         var measureNames = DaxModelNames.MeasureNames(snapshot);
         var script = string.IsNullOrWhiteSpace(request.Query) ? request.Script : null;
 
-        // The model root is not a snapshot object: "." synthesizes one from the
-        // snapshot's model-level properties so get can read back what set accepts
-        // on the root (culture, compatibility level, and friends).
         if (request.Path!.Trim().Trim('/') == ".")
-            return WithScript(session, Project(ModelRoot(snapshot), request, measureNames), script);
+            return WithScript(session, Project(snapshot.GetRoot(), request, measureNames), script);
 
         return Single(snapshot, request.Path, request.Type,
             obj => WithScript(session, Project(obj, request, measureNames), script));
@@ -263,19 +260,6 @@ public sealed class GetModelHandler
             upstream,
             downstream));
     }
-
-    private static ModelObject ModelRoot(ModelSnapshot snapshot)
-        => new(
-            snapshot.Name,
-            ModelObjectKind.Model,
-            ".",
-            Detail: null,
-            Expression: null,
-            Description: snapshot.Description,
-            Hidden: false,
-            SourceColumn: null,
-            Children: [],
-            Properties: snapshot.Properties);
 
     private static TomixResult<GetModelResult> Project(ModelObject obj, GetModelRequest request, IReadOnlySet<string> measureNames)
     {

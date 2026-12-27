@@ -181,6 +181,49 @@ public sealed class TmslDeployScriptBuilderTests
 
     // -- Shared expressions ------------------------------------------------------------------
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MirrorParameters_OverrideOnlyTheClonedPayload(bool existing)
+    {
+        const string metadata = "meta [IsParameterQuery=true, Type=\"Text\", IsParameterQueryRequired=true]";
+        var source = SourceDb(expressions: Expressions(("Environment", ""), ("Other", "42")));
+        source["model"]!["expressions"]![0]!["expression"] = new JsonArray("\"dev\"", metadata);
+        var target = existing ? TargetDb(expressions: Expressions(("Environment", "\"original target\""))) : null;
+        var options = ModelDeployOptions.Full with { MirrorParameters = new Dictionary<string, string> { ["Environment"] = "mirror" } };
+        var original = source.ToJsonString();
+        var outgoing = Model(Build(source, target, options: options))["expressions"]!;
+        Assert.Equal("\"mirror\" " + metadata, (string?)outgoing[0]!["expression"]);
+        Assert.Equal("42", (string?)outgoing[1]!["expression"]);
+        Assert.Equal(original, source.ToJsonString());
+        var invalid = options with { MirrorParameters = new Dictionary<string, string> { ["Other"] = "123" } };
+        Assert.Throws<InvalidOperationException>(() => Build(source, target, options: invalid));
+        var missing = options with { MirrorParameters = new Dictionary<string, string> { ["Gone"] = "123" } };
+        Assert.Throws<InvalidOperationException>(() => Build(source, target, options: missing));
+    }
+
+    [Fact]
+    public void MirrorParameters_PreservingDeployUsesSourceParameterMetadataAndPreservesUnselectedExpressions()
+    {
+        const string metadata = "meta [IsParameterQuery=true, Type=\"Text\"]";
+        var source = SourceDb(expressions: Expressions(("Environment", "\"dev\" " + metadata), ("Reset", "\"primary\" " + metadata), ("Other", "42")));
+        var target = TargetDb(expressions: Expressions(("environment", "100"), ("reset", "\"saved override\""), ("Other", "99"), ("OnlyAtTarget", "\"x\" " + metadata)));
+        var options = ModelDeployOptions.Preserve with
+        {
+            MirrorParameters = new Dictionary<string, string> { ["Environment"] = "test" },
+            RestoredMirrorParameters = ["Reset"]
+        };
+        var outgoing = Model(Build(source, target, options: options))["expressions"]!.AsArray()
+            .ToDictionary(item => (string)item!["name"]!, item => (string?)item!["expression"]);
+        Assert.Equal("\"test\" " + metadata, outgoing["Environment"]);
+        Assert.Equal("\"primary\" " + metadata, outgoing["Reset"]);
+        Assert.Equal("99", outgoing["Other"]);
+        Assert.Throws<InvalidOperationException>(() => Build(source, target, options: options with
+        {
+            MirrorParameters = new Dictionary<string, string> { ["OnlyAtTarget"] = "test" }
+        }));
+    }
+
     [Fact]
     public void PreserveExpressions_TargetValueWins_SourceOnlyStillDeploys()
     {
@@ -260,12 +303,13 @@ public sealed class TmslDeployScriptBuilderTests
     [Fact]
     public void DeployPolicyPartitions_SourceWinsEverywhere()
     {
-        var source = SourceDb(tables: new JsonArray(WithPolicy(QueryTable("Fact", "source-template"))));
-        var target = TargetDb(tables: new JsonArray(WithPolicy(QueryTable("Fact", "2023Q1", "2024"))));
+        var source = SourceDb(tables: new JsonArray(WithPolicy(QueryTable("Fact", "source-template"), "Source[CurrentKey]")));
+        var target = TargetDb(tables: new JsonArray(WithPolicy(QueryTable("Fact", "2023Q1", "2024"), "Source[OldKey]")));
 
         var model = Model(Build(source, target, options: new ModelDeployOptions(DeployPartitions: true, DeployPolicyPartitions: true)));
 
         Assert.Equal(["source-template"], PartitionNames(model, "Fact"));
+        Assert.Equal("Source[CurrentKey]", (string?)Table(model, "Fact")["refreshPolicy"]?["sourceExpression"]);
     }
 
     /// <summary>

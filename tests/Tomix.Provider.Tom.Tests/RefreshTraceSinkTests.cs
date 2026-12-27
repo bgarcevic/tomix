@@ -45,6 +45,22 @@ public sealed class RefreshTraceSinkTests
     private static RefreshTraceSink NewSink(IReadOnlyList<string> knownTables, IProgress<RefreshProgress>? progress = null)
         => new(knownTables, progress);
 
+    [Fact]
+    public void DirtyModelWithoutSavedTableNames_AttributesOnlyIdentifiableServerObjects()
+    {
+        var updates = new List<RefreshProgress>();
+        using var sink = NewSink([], new SynchronousProgress(updates.Add));
+        sink.Process(Ev(AsTraceEventClass.ProgressReportBegin, AsTraceEventSubclass.ReadData,
+            objectName: "Ambiguous name", objectPath: $"{Db}.Model.Sales.v2.P.1"));
+        Assert.Empty(updates);
+
+        sink.Process(Partition(AsTraceEventClass.ProgressReportBegin, AsTraceEventSubclass.ReadData, "Sales.v2", "P.1"));
+        var update = Assert.Single(updates);
+        Assert.Equal("Sales.v2", update.Table);
+        Assert.Equal("read", update.Phase);
+        Assert.False(update.Completed);
+    }
+
     /// <summary>
     /// Posteringer is the biggest SQL-backed table. Captured event sequence: ExecuteSql(3049) →
     /// ReadData(14053, 2042139 rows) → Process(15038) → TabularRefresh partition end(18118).

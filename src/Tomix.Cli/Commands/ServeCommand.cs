@@ -1,7 +1,6 @@
 using System.CommandLine;
 using System.Net.WebSockets;
 using Tomix.App.Models;
-using Tomix.App.State;
 using Tomix.Cli.Interactive;
 using Tomix.Cli.Output;
 using Tomix.Cli.Serve;
@@ -19,9 +18,7 @@ internal sealed class ServeCommand : ICommandModule
     /// <summary>Streams a test drives the server through in place of stdin and stdout.</summary>
     internal static readonly AsyncLocal<(Stream Input, Stream Output)?> TestStreams = new();
 
-    private readonly IReadOnlyList<IModelProvider> _providers;
-    private readonly CliStateStore _state;
-    private readonly StagingStore _staging;
+    private readonly SessionOpener _opener;
     private readonly string _version;
     private readonly Func<SessionScope?, IEnumerable<Command>, RootCommand> _buildSessionRoot;
     private readonly LiveRegistry _registry;
@@ -29,16 +26,12 @@ internal sealed class ServeCommand : ICommandModule
     /// <param name="buildSessionRoot">Builds the command tree the session's methods run, as for <c>tx interactive</c>.</param>
     /// <param name="registry">Where <c>tx ui</c> records live sessions; the user's by default.</param>
     public ServeCommand(
-        IReadOnlyList<IModelProvider> providers,
-        CliStateStore state,
-        StagingStore staging,
+        SessionOpener opener,
         string version,
         Func<SessionScope?, IEnumerable<Command>, RootCommand> buildSessionRoot,
         LiveRegistry? registry = null)
     {
-        _providers = providers;
-        _state = state;
-        _staging = staging;
+        _opener = opener;
         _version = version;
         _buildSessionRoot = buildSessionRoot;
         _registry = registry ?? LiveRegistry.Default;
@@ -75,7 +68,6 @@ internal sealed class ServeCommand : ICommandModule
             });
             cancellationToken = stop.Token;
 
-            var opener = new SessionOpener(_providers, _state, _staging);
             var logPath = parseResult.GetValue(logOption);
             await using var logFile = logPath is null ? null : new StreamWriter(logPath, append: true) { AutoFlush = true };
             var log = TextWriter.Synchronized(logFile ?? Console.Error);
@@ -84,8 +76,8 @@ internal sealed class ServeCommand : ICommandModule
             ILiveModelSession? session = null;
             if ((GlobalOptions.ModelValue(parseResult) ?? parseResult.GetValue(modelArgument)) is { Length: > 0 } model)
             {
-                var reference = opener.Resolve(model, null, null);
-                if (_registry.Find(reference.Value) is { } running)
+                var reference = _opener.Resolve(model, null, null);
+                if (_registry.Find(reference.Value, reference.Database) is { } running)
                 {
                     var joined = await JoinAsync(running, streams, log, parseResult, cancellationToken);
                     return stop.IsCancellationRequested ? stopCode : joined;
@@ -93,7 +85,7 @@ internal sealed class ServeCommand : ICommandModule
 
                 try
                 {
-                    (session, var openExit) = await opener.OpenAsync(parseResult, reference, cancellationToken);
+                    (session, var openExit) = await _opener.OpenAsync(parseResult, reference, cancellationToken);
                     if (session is null)
                         return openExit;
                 }
@@ -106,7 +98,7 @@ internal sealed class ServeCommand : ICommandModule
             // stdout carries only frames: anything else written to the console goes to the log,
             // and nothing reads the console's stdin, which is the protocol's.
             using var routing = ConsoleRouting.Install(log);
-            var host = new SessionHost(_buildSessionRoot, opener, log, session);
+            var host = new SessionHost(_buildSessionRoot, _opener, log, session);
             try
             {
                 var server = new ProtocolServer(streams.Input, streams.Output, host.Connect(), _version, log);
