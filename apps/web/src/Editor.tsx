@@ -387,9 +387,9 @@ export function Editor({
     useLayoutEffect(() => {
         monaco.editor.setTheme(`tomix-${mode}`);
     }, [mode]);
-    useEffect(() => {
-        // Query tabs own their Monaco model. Replaying a render's text during fast
-        // typing can overwrite a newer keystroke and reset the caret and undo stack.
+    useLayoutEffect(() => {
+        // Synchronize external changes during the commit. A deferred effect can
+        // replay stale text after the next keystroke, resetting the caret and undo.
         if (!queryMode && editor.current && editor.current.getValue() !== value) editor.current.setValue(value);
     }, [value, editorDocument, queryMode]);
     useEffect(() => {

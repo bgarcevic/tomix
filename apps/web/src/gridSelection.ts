@@ -13,6 +13,7 @@ function bounds({ anchor, end }: Selection) {
 }
 
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 12 });
+const integer = new Intl.NumberFormat();
 
 export function useGridSelection(grid: QueryGrid, rows: unknown[][], start: number, onCopy: (text: string, notice: string) => void) {
     const [range, setRange] = useState<Selection>();
@@ -34,16 +35,28 @@ export function useGridSelection(grid: QueryGrid, rows: unknown[][], start: numb
 
     function summary() {
         if (!area || !count || count < 2) return;
-        let sum = 0, numbers = 0;
+        let sum = 0, numbers = 0, whole = 0n, hasBigInt = false, hasFraction = false;
         for (let r = area.top; r <= area.bottom; r++) {
             for (let c = area.left; c <= area.right; c++) {
                 const value = rows[r]?.[c];
-                if (typeof value !== 'number' || !Number.isFinite(value)) continue;
-                sum += value;
+                if (typeof value === 'bigint') {
+                    whole += value;
+                    hasBigInt = true;
+                } else if (typeof value === 'number' && Number.isFinite(value)) {
+                    sum += value;
+                    if (Number.isSafeInteger(value)) whole += BigInt(value);
+                    else hasFraction = true;
+                } else continue;
                 numbers++;
             }
         }
         const label = number.format(count) + ' cells';
+        if (hasBigInt) {
+            if (hasFraction) return label;
+            const divisor = BigInt(numbers);
+            const average = whole % divisor === 0n ? integer.format(whole / divisor) : '≈ ' + number.format(Number(whole) / numbers);
+            return label + ' · Sum ' + integer.format(whole) + ' · Average ' + average;
+        }
         return numbers ? label + ' · Sum ' + number.format(sum) + ' · Average ' + number.format(sum / numbers) : label;
     }
 

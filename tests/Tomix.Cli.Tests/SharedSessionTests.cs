@@ -853,6 +853,77 @@ public sealed class SharedSessionTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Refresh_RequiresTheSameSavedTableIdentity(bool primary)
+    {
+        var target = ModelReference.Remote(ModelReference.NormalizeEndpoint("Design"), "Sandbox");
+        var provider = new MirrorProvider();
+        await using var shared = await Shared.StartAsync(remote: provider, decorate: primary
+            ? local => new TestLiveSession(local, target, new MirrorSession(target, 1, provider))
+            : null);
+        await using var editor = await shared.ConnectAsync("editor");
+        if (!primary)
+            await editor.RequestAsync("workspace.configure", new JsonObject
+            {
+                ["enabled"] = true,
+                ["server"] = "Design",
+                ["database"] = "Sandbox",
+                ["overwrite"] = true
+            });
+        var before = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        var reviewed = before["dataTarget"]!;
+        async Task Rename(string from, string to)
+        {
+            var edit = await editor.RequestAsync("object.set", new JsonObject
+            {
+                ["path"] = from,
+                ["set"] = new JsonObject { ["name"] = to }
+            });
+            Assert.NotNull(edit["result"]);
+        }
+        async Task RefreshBlocked(string name)
+        {
+            var reply = await editor.RequestAsync("data.refresh", new JsonObject
+            {
+                ["table"] = name,
+                ["expectedTarget"] = reviewed.DeepClone()
+            });
+            Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)reply["error"]?["data"]?["code"]);
+            Assert.Empty(provider.Refreshes);
+        }
+
+        await Rename("Sales", "Revenue");
+        await RefreshBlocked("Revenue");
+        await RefreshBlocked("Sales");
+        await Rename("Customers", "Sales");
+        await Rename("Revenue", "Customers");
+        await RefreshBlocked("Sales");
+        await RefreshBlocked("Customers");
+        var status = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.Equal(["Customers", "Sales"], status["unsavedTables"]!.AsArray().Select(t => (string?)t).Order());
+        for (var i = 0; i < 3; i++)
+            await editor.RequestAsync("session.undo");
+        var restored = (await editor.RequestAsync("session.status"))["result"]!["data"]!;
+        Assert.Null(restored["unsavedTables"]);
+        var stale = await editor.RequestAsync("data.refresh", new JsonObject
+        {
+            ["table"] = "Sales",
+            ["expectedTableId"] = "odeadbeef",
+            ["expectedTarget"] = reviewed.DeepClone()
+        });
+        Assert.Equal("TOMIX_CONFIRMATION_REQUIRED", (string?)stale["error"]?["data"]?["code"]);
+        Assert.Empty(provider.Refreshes);
+        var ok = await editor.RequestAsync("data.refresh", new JsonObject
+        {
+            ["table"] = "Sales",
+            ["expectedTarget"] = reviewed.DeepClone()
+        });
+        Assert.NotNull(ok["result"]);
+        Assert.Single(provider.Refreshes);
+    }
+
+    [Theory]
     [InlineData(true, "data.refresh", "Sales")]
     [InlineData(false, "data.refresh", "Sales")]
     [InlineData(true, "model.refresh", null)]
@@ -1412,6 +1483,7 @@ public sealed class SharedSessionTests
         public ModelReference Reference => target ?? inner.Reference;
         public SessionState State => inner.State;
         public bool IsDirty => inner.IsDirty;
+        public IReadOnlyDictionary<ObjectId, string>? SavedTableNames => inner.SavedTableNames;
         public long Version => inner.Version;
         public bool CanUndo => inner.CanUndo;
         public bool CanRedo => inner.CanRedo;
@@ -1432,11 +1504,15 @@ public sealed class SharedSessionTests
         }
 
         public Task<LiveModelSnapshot> GetLiveSnapshotAsync(CancellationToken cancellationToken) => inner.GetLiveSnapshotAsync(cancellationToken);
-        public async Task<ILiveSessionLease> LeaseAsync(LiveLeaseOptions options, CancellationToken cancellationToken)
+        public Task<ILiveSessionLease> LeaseAsync(LiveLeaseOptions options, CancellationToken cancellationToken)
         {
-            var lease = await inner.LeaseAsync(options, cancellationToken);
+            // Enter the lease flow on the caller's context so nested operations join it.
+            var lease = inner.LeaseAsync(options, cancellationToken);
             return serverView is not null && options.Label is "data.refresh" or "model.refresh" or "query.run" or "query.profile"
-                ? new ServerLease(lease, serverView) : lease;
+                ? WrapAsync(lease, serverView) : lease;
+
+            static async Task<ILiveSessionLease> WrapAsync(Task<ILiveSessionLease> pending, IModelSession view)
+                => new ServerLease(await pending, view);
         }
         public Task<ILiveSessionLease> BeginTransactionAsync(LiveLeaseOptions options, CancellationToken cancellationToken) => inner.BeginTransactionAsync(options, cancellationToken);
         public Task<ModelChangeBatch?> UndoAsync(string? client, CancellationToken cancellationToken) => inner.UndoAsync(client, cancellationToken);

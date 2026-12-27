@@ -210,7 +210,18 @@ internal sealed partial class ServeSession : IProtocolMethods
             if (mirror is not null)
                 status["workspace"] = WorkspaceTarget(mirror);
             if (await DataTargetAsync(scope, mirror, cancellationToken) is { } target)
+            {
                 status["dataTarget"] = WorkspaceTarget(target);
+                if (scope.Session.IsDirty)
+                {
+                    var snapshot = await scope.Session.GetLiveSnapshotAsync(cancellationToken);
+                    var names = new JsonArray();
+                    foreach (var table in snapshot.Snapshot.Objects)
+                        if (table.Kind == ModelObjectKind.Table && !HasSavedName(scope.Session, table))
+                            names.Add(table.Name);
+                    if (names.Count > 0) status["unsavedTables"] = names;
+                }
+            }
             if (scope.Model.Database is { } database)
                 status["database"] = database;
         }
@@ -315,13 +326,18 @@ internal sealed partial class ServeSession : IProtocolMethods
         }, scope);
     }
 
+    private static bool HasSavedName(ILiveModelSession session, ModelObject table)
+        => session.SavedTableNames is { } saved
+            ? table.Id is { } id && saved.TryGetValue(id, out var name) && name == table.Name
+            : !session.IsDirty;
+
     private async Task<JsonNode> RefreshDataAsync(SessionScope scope, string method, JsonObject parameters, CancellationToken cancellationToken)
     {
         var token = ProgressToken(parameters);
         IReadOnlyList<string>? tables = null;
         if (method == "data.refresh")
         {
-            Only(parameters, method, "table", "expectedTarget");
+            Only(parameters, method, "table", "expectedTarget", "expectedTableId");
             var table = Text(parameters, "table");
             if (string.IsNullOrWhiteSpace(table))
                 throw ProtocolException.InvalidParams("data.refresh needs a table name.");
@@ -340,6 +356,20 @@ internal sealed partial class ServeSession : IProtocolMethods
             throw ProtocolException.Tomix("TOMIX_CONFIRMATION_REQUIRED", "The refresh destination has changed.",
                 "Review the current server and database and confirm the refresh again.", 1);
 
+        // Keep a save or a second rename from changing the identity between
+        // confirmation and dispatch. A primary refresh joins this same lease.
+        var snapshot = tables is null ? null : await scope.Session.GetLiveSnapshotAsync(cancellationToken);
+        await using var guard = tables is null ? null :
+            await scope.Session.LeaseAsync(new LiveLeaseOptions(_client, method), cancellationToken);
+        if (tables is not null && snapshot is not null)
+        {
+            var table = snapshot.Snapshot.Objects.FirstOrDefault(t => t.Kind == ModelObjectKind.Table && t.Name == tables[0]);
+            if (snapshot.Version != guard?.BaseVersion || table is null || !HasSavedName(scope.Session, table) ||
+                (Text(parameters, "expectedTableId") is { } id && id != table.Id?.ToString()))
+                throw ProtocolException.Tomix("TOMIX_CONFIRMATION_REQUIRED", "The selected table does not match the saved table.",
+                    "Save and sync table changes, then review the table again.", 1);
+        }
+
         using var progress = token is null ? null : new RefreshProgressReporter(token, _host.Time,
             notification => Notify("$/progress", notification));
         scope.Source.Options = new LiveLeaseOptions(_client, method);
@@ -352,6 +382,7 @@ internal sealed partial class ServeSession : IProtocolMethods
             var diagnostic = result.Diagnostics.First();
             throw ProtocolException.Tomix(diagnostic.Code, diagnostic.Message, diagnostic.Hint, result.ExitCode);
         }
+        if (guard is not null) await guard.CommitAsync(cancellationToken);
         return Envelope(JsonNode.Parse(JsonOutput.Serialize(result.Data))!.AsObject(), scope);
     }
 

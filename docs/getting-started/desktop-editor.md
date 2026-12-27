@@ -82,6 +82,11 @@ include them. Click a finding to open the object.
 With multiple drafts or a draft on another object it takes you to **Changes**
 for review first. Use **Save as…** on the query toolbar to keep a `.dax` file.
 
+**Refresh table** processes the saved table on the primary server or workspace
+mirror. After adding or renaming a table in the session, save the model and
+sync any mirror before refreshing that table. You can still refresh other
+tables while you edit.
+
 ## Build and run a script
 
 Right-click a table and choose **Preview 100 rows in DAX** or **Count rows in

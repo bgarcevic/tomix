@@ -2,11 +2,19 @@ import { useMemo, useState } from 'react';
 import { ArrowRight, Columns2, Pin } from 'lucide-react';
 import { Modal } from './Inspector';
 import { compareGrids, sameCell, type ComparedRow } from './queryComparison';
-import { cellValue } from './queryData';
+import { cellValue, numeric } from './queryData';
 import { serverLabel, type QueryRun } from './session';
 import './compare-results.css';
 
 const signed = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero', maximumSignificantDigits: 12 });
+const signedInteger = new Intl.NumberFormat(undefined, { signDisplay: 'exceptZero' });
+
+function difference(a: unknown, b: unknown) {
+    if (!numeric(a) || !numeric(b)) return;
+    if ((typeof a === 'bigint' || Number.isSafeInteger(a)) && (typeof b === 'bigint' || Number.isSafeInteger(b)))
+        return signedInteger.format(BigInt(b) - BigInt(a));
+    if (typeof a === 'number' && typeof b === 'number' && Number.isFinite(b - a)) return signed.format(b - a);
+}
 
 function display(value: unknown) {
     if (value == null) return <i>Blank</i>;
@@ -18,11 +26,11 @@ function display(value: unknown) {
 function valueCell(row: ComparedRow, i: number, j: number) {
     const a = row.before?.[i], b = row.after?.[j];
     if (!row.before || !row.after || sameCell(a, b)) return display(row.after ? b : a);
-    const delta = typeof a === 'number' && typeof b === 'number' ? b - a : undefined;
+    const delta = difference(a, b);
     return <div className="compared-value">
         <del aria-label={'Before ' + cellValue(a)}>{display(a)}</del><ArrowRight size={13} aria-hidden />
         <ins aria-label={'After ' + cellValue(b)}>{display(b)}</ins>
-        {delta !== undefined && Number.isFinite(delta) && <small title="Change">{signed.format(delta)}</small>}
+        {delta !== undefined && <small title="Change">{delta}</small>}
     </div>;
 }
 

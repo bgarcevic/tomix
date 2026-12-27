@@ -81,7 +81,7 @@ export const ResultTable = memo(function ResultTable({ grid, rows, view, update,
                         <th className="row-number" scope="row">{start + i + 1}</th>
                         {row.map((value, j) => {
                             const text = cellValue(value);
-                            return <td key={j} title={text} data-type={value == null ? 'null' : typeof value}
+                            return <td key={j} title={text} data-type={value == null ? 'null' : typeof value === 'bigint' ? 'number' : typeof value}
                                 tabIndex={!i && !j ? 0 : -1} data-selected={selection.selected(start + i, j) || undefined} {...selection.cellEvents}>{text}</td>;
                         })}
                     </tr>)}</tbody>

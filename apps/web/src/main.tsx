@@ -89,7 +89,7 @@ function App() {
         useSession();
     const panelSettings = usePanelPreferences();
     const { mode, choose } = useAppearance();
-    const dataRefresh = useDataRefresh();
+    const dataRefresh = useDataRefresh(model.objects);
     const nextMode = mode === 'dark' ? 'light' : 'dark';
     const themeLabel = `Switch to ${nextMode} mode`;
     const [tab, setTab] = useState<Tab>('Model');

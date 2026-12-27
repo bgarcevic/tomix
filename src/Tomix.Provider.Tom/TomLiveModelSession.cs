@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Microsoft.AnalysisServices.Tabular;
 using Tomix.Core.Authentication;
 using Tomix.Core.Models;
@@ -60,6 +61,7 @@ public sealed class TomLiveModelSession : ILiveModelSession
     private int _preparing;
     private SessionState _state = SessionState.Clean;
     private LiveModelSnapshot? _snapshot;
+    private volatile IReadOnlyDictionary<ObjectId, string>? _savedTableNames;
     private readonly int[]? _serverCompatibilityLevels;
     private readonly bool _onPremisesOrFile = true;
     // The source as the session last opened, reloaded or saved it, and whether it now differs.
@@ -122,6 +124,11 @@ public sealed class TomLiveModelSession : ILiveModelSession
     internal TimeSpan TransactionIdleTimeout { get; init; } = DefaultTransactionIdleTimeout;
 
     public ModelReference Reference => _source.Reference;
+
+    public IReadOnlyDictionary<ObjectId, string>? SavedTableNames => _savedTableNames;
+
+    private IReadOnlyDictionary<ObjectId, string> TableNames()
+        => Journal.Database.Model.Tables.ToFrozenDictionary(table => Journal.Ids.GetOrAdd(table), table => table.Name);
 
     public string SourcePath => _source.SourcePath;
 
@@ -264,6 +271,7 @@ public sealed class TomLiveModelSession : ILiveModelSession
                 var before = Snapshot();
                 Journal.Reload(database);
                 var changes = ReloadChanges(before, Snapshot(), Journal.Ids.GetOrAdd(database.Model));
+                _savedTableNames = TableNames();
                 lock (_sync)
                 {
                     _baseline = baseline;
@@ -372,6 +380,7 @@ public sealed class TomLiveModelSession : ILiveModelSession
                 var result = await _source.SaveAsync(Journal.Database, outputPath, serialization, overwrite, cancellationToken).ConfigureAwait(false);
                 // A server save updates the model from the server, which the journal does not see.
                 Journal.DiscardSpareCheckpoint();
+                _savedTableNames = TableNames();
                 lease.Root.EntriesAtSave = Journal.Entries.Count;
                 _baseline = SourceFingerprint();
                 lock (_sync)
@@ -552,6 +561,9 @@ public sealed class TomLiveModelSession : ILiveModelSession
         try
         {
             ThrowIfClosed();
+            // Capture before the first possible edit, under the gate. Undo/redo must
+            // keep comparing object identities to this baseline, even across a save.
+            _savedTableNames ??= TableNames();
             if (isExplicit)
             {
                 if (OpenTransactionOf(options.Client) is not null)

@@ -1681,6 +1681,13 @@ runs a full data refresh for the named table against the saved server model,
 honoring its incremental refresh policy. The operation preserves the editor's
 pending metadata changes and undo history. Server refresh requires processing
 permission. A file-only session returns `TOMIX_REFRESH_NO_REMOTE_TARGET`.
+When table names differ from the saved definition, `session.status` lists the
+affected current names in `unsavedTables`. Disable table refresh for these
+names until the changes are saved and synced or undone. Send the selected
+table's session ID as `expectedTableId` to guard against name reuse while a
+confirmation dialog is open. The host rejects a changed identity with
+`TOMIX_CONFIRMATION_REQUIRED`. Unrelated edits do not block a refresh.
+
 The result includes the same table statistics as `model.refresh`. A `progressToken`
 enables request-scoped trace events. Cancellation uses the request ID.
 
@@ -1691,6 +1698,7 @@ enables request-scoped trace events. Cancellation uses the request ID.
   "method": "data.refresh",
   "params": {
     "table": "Sales",
+    "expectedTableId": "o12",
     "expectedTarget": { "server": "powerbi://api.powerbi.com/v1.0/myorg/Finance", "database": "Reporting" }
   }
 }

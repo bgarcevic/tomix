@@ -4,6 +4,10 @@ export function cellValue(value: unknown): string {
     return value == null ? 'null' : typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
+export function numeric(value: unknown): value is number | bigint {
+    return typeof value === 'number' || typeof value === 'bigint';
+}
+
 export type Sort = { column: number; direction: 'ascending' | 'descending' };
 // Each tab owns view preferences for its live result sets. Discarding an old
 // result also releases its settings, including any search text.
@@ -27,7 +31,7 @@ export function displayRows(grid: QueryGrid, search: string, sort?: Sort) {
         const first = a[sort.column], second = b[sort.column];
         if (first === second) return 0;
         if (first == null || second == null) return first == null ? 1 : -1;
-        if (typeof first === 'number' && typeof second === 'number') return sign * (first - second);
+        if (numeric(first) && numeric(second)) return sign * (first < second ? -1 : first > second ? 1 : 0);
         return sign * collator.compare(cellValue(first), cellValue(second));
     });
 }

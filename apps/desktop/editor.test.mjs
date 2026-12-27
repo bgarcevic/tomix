@@ -614,6 +614,7 @@ for (const mode of ['primary', 'mirror']) {
         if (statusRequests.delete(message.id)) {
           const state = message.result.data;
           state.dataTarget = activeTarget;
+          state.unsavedTables = ['Events'];
           if (mode === 'mirror') state.workspace = activeTarget;
           else Object.assign(state, { model: activeTarget.server, source: activeTarget.server, database: activeTarget.database, canReload: false });
         }
@@ -645,6 +646,15 @@ for (const mode of ['primary', 'mirror']) {
       assert.ok(review.includes(reviewed));
     await modelDialog.getByRole('button', { name: 'Cancel' }).click();
     assert.equal(modelRefreshes.length, 0);
+    const eventsTable = page.getByTestId('explorer').getByRole('button', { name: 'Events', exact: true });
+    await eventsTable.click();
+    const refreshTable = button('Refresh table…');
+    assert.ok(await refreshTable.isDisabled());
+    assert.match(await refreshTable.getAttribute('title'), mode === 'mirror' ? /Save and sync/ : /Save this table/);
+    await eventsTable.click({ button: 'right' });
+    const actions = page.getByRole('menu', { name: 'Actions for Events', exact: true });
+    assert.ok(await actions.getByRole('menuitem', { name: 'Refresh table' }).isDisabled());
+    await page.keyboard.press('Escape');
     await button('Sales').click();
     await page.getByRole('heading', { name: 'Table data', exact: true }).waitFor();
     assert.equal(queries.length, 0);
@@ -689,7 +699,8 @@ for (const mode of ['primary', 'mirror']) {
     await dialog.getByRole('button', { name: 'Refresh table', exact: true }).click();
     const finish = await refreshing.promise;
     assert.equal(refreshes.length, 1);
-    const { progressToken: tableToken, ...tableParams } = refreshes[0];
+    const { progressToken: tableToken, expectedTableId, ...tableParams } = refreshes[0];
+    assert.match(expectedTableId, /^o[a-z0-9]+$/);
     assert.deepEqual(tableParams, { table: 'Sales', expectedTarget: target });
     assert.equal(typeof tableToken, 'number');
     const log = page.getByRole('region', { name: 'Refresh log' });
@@ -3169,6 +3180,62 @@ test('quick access runs actions on the highlighted object and preserves the sear
   await page.getByRole('heading', { name: 'Total Sales', exact: true }).waitFor();
 });
 
+test('Int64 query keys stay exact through sorting, clipboard, CSV and comparison', async t => {
+  const { page, app, model } = await openSample(t, 'qa-fixture');
+  await page.getByLabel('Name', { exact: true }).waitFor();
+  const csv = join(model, 'keys.csv');
+  await app.evaluate(({ dialog, clipboard }, path) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+    clipboard.writeText = text => { globalThis.queryClipboard = text; };
+  }, csv);
+  const target = { server: 'Design', database: 'Sandbox' };
+  let queries = 0;
+  await page.routeWebSocket(url => url.pathname === '/ws', socket => {
+    const host = socket.connectToServer();
+    const statuses = new Set();
+    socket.onMessage(raw => {
+      const request = JSON.parse(String(raw));
+      if (request.method === 'session.status') statuses.add(request.id);
+      if (request.method !== 'query.run') return host.send(raw);
+      const data = { ...target, columns: [{ name: 'ID' }, { name: 'Value' }],
+        rows: [['high', ++queries === 1 ? 'low' : 'high'], ['low', 'negative'], [2, 0]], truncated: false };
+      socket.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { data, version: 0 } })
+        .replaceAll('"high"', '9007199254740993').replaceAll('"low"', '9007199254740992')
+        .replaceAll('"negative"', '-9223372036854775808'));
+    });
+    host.onMessage(raw => {
+      const message = JSON.parse(String(raw));
+      if (statuses.delete(message.id)) Object.assign(message.result.data, { dataTarget: target, workspace: target });
+      socket.send(JSON.stringify(message));
+    });
+  });
+  await page.reload();
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('Queries').click();
+  await button('Run query').click();
+  const grid = page.getByRole('region', { name: 'Query results' });
+  await button('Sort by ID').click();
+  assert.deepEqual(await grid.locator('tbody tr td:first-of-type').allTextContents(),
+    ['2', '9007199254740992', '9007199254740993']);
+  await grid.getByRole('cell', { name: '9007199254740993', exact: true }).click();
+  await page.keyboard.press('Shift+ArrowUp');
+  await page.keyboard.press('ControlOrMeta+c');
+  await grid.getByText('Selection copied').waitFor();
+  assert.equal(await app.evaluate(() => globalThis.queryClipboard), '9007199254740992\n9007199254740993');
+  await button('Export CSV').click();
+  await grid.getByText('Exported 3 rows').waitFor();
+  assert.equal(await readFile(csv, 'utf8'),
+    '\uFEFFID,Value\r\n2,0\r\n9007199254740992,-9223372036854775808\r\n9007199254740993,9007199254740992\r\n');
+  await button('Pin result').click();
+  await button('Run query').click();
+  await button('Compare results').click();
+  const comparison = page.getByRole('dialog', { name: 'Compare results' });
+  await comparison.getByLabel('Match rows by').selectOption({ label: 'ID' });
+  await comparison.getByText('1 changed', { exact: true }).waitFor();
+  await comparison.getByText('2 unchanged', { exact: true }).waitFor();
+  await comparison.getByText('+1', { exact: true }).waitFor();
+});
+
 test('a pinned result compares across tabs and retained runs by key, independent of filters and column order', async t => {
   const { page } = await openSample(t, 'qa-fixture');
   await page.getByLabel('Description', { exact: true }).waitFor();
@@ -3203,6 +3270,7 @@ test('a pinned result compares across tabs and retained runs by key, independent
   const comparison = page.getByRole('dialog', { name: 'Compare results' });
   await button('Queries').click();
   const destination = page.getByRole('group', { name: 'Query connection' });
+  await destination.filter({ hasText: /Sample workspace/ }).waitFor();
   assert.match(await destination.innerText(), /Sample workspace/);
   assert.match(await destination.innerText(), /Sales mirror/);
   assert.ok((await destination.getAttribute('title')).includes(target.server));

@@ -31,6 +31,7 @@ export function serverLabel(server: string) {
 export interface Status {
     workspace?: DataTarget;
     dataTarget?: DataTarget;
+    unsavedTables?: string[];
     database?: string;
     model: string;
     source: string;
@@ -143,6 +144,17 @@ interface PendingRequest {
     onProgress?: ProgressCallback;
 }
 
+// Query replies and query.completed notifications both carry raw JSON numbers.
+// Chromium exposes the original token to the reviver, before IEEE-754 rounding.
+function parseMessage(raw: string) {
+    if (!raw.includes('"rows"') || !/\d{16}/.test(raw)) return JSON.parse(raw);
+    return JSON.parse(raw, function (this: unknown, _key, value, context?: { source?: string }) {
+        if (typeof value === 'number' && !Number.isSafeInteger(value) && Array.isArray(this) &&
+            context?.source && /^-?\d+$/.test(context.source)) return BigInt(context.source);
+        return value;
+    });
+}
+
 export class LiveSession {
     private socket: WebSocket;
     private sequence = 0;
@@ -180,7 +192,7 @@ export class LiveSession {
             };
         });
         socket.onmessage = (event) => {
-            const message = JSON.parse(event.data);
+            const message = parseMessage(event.data);
             if (message.method === '$/progress') {
                 const progress = message.params;
                 if (typeof progress?.message === 'string')

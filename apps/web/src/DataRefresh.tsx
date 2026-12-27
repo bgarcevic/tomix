@@ -7,6 +7,7 @@ import { RefreshActivity, refreshInProgress, type RefreshResult, type RefreshRun
 
 interface Review {
     scope: Scope;
+    tableId?: string;
     target: DataTarget;
     mirror: boolean;
     session: LiveSession;
@@ -16,7 +17,7 @@ export function sameTarget(a: DataTarget, b?: DataTarget) {
 }
 
 // Model and table refreshes share a single in-flight action across tabs and selections.
-export function useDataRefresh() {
+export function useDataRefresh(objects: ModelObject[]) {
     const [runs, setRuns] = useState<RefreshRun[]>([]);
     const [logOpen, setLogOpen] = useState(false);
     const [selectedId, setSelectedId] = useState<number>();
@@ -25,8 +26,11 @@ export function useDataRefresh() {
     const active = useRef<{ id: number; controller: AbortController; activity: RefreshActivity } | null>(null);
 
     function requestReview(scope: Scope, session: LiveSession | null, status?: Status) {
-        if (session && status?.dataTarget && !active.current)
-            setReview({ scope, session, target: status.dataTarget, mirror: !!status.workspace });
+        if (!session || !status?.dataTarget || active.current) return;
+        const tableId = scope.kind === 'table'
+            ? objects.find(o => o.type === 'Table' && o.name === scope.table)?.id : undefined;
+        if (scope.kind === 'table' && (!tableId || status.unsavedTables?.includes(scope.table))) return;
+        setReview({ scope, tableId, session, target: status.dataTarget, mirror: !!status.workspace });
     }
 
     function cancel(id: number) {
@@ -37,7 +41,7 @@ export function useDataRefresh() {
         request.controller.abort();
     }
 
-    async function run(session: LiveSession, scope: Scope, target: DataTarget, mirror: boolean) {
+    async function run({ session, scope, target, mirror, tableId }: Review) {
         if (active.current) return;
         const activity = new RefreshActivity();
         const id = ++nextId.current;
@@ -55,7 +59,7 @@ export function useDataRefresh() {
             const options = { signal: controller.signal, onProgress: activity.report, waitForCancelReply: true };
             const result = scope.kind === 'model'
                 ? await session.call<RefreshResult>('model.refresh', { expectedTarget: target }, options)
-                : await session.call<RefreshResult>('data.refresh', { table: scope.table, expectedTarget: target }, options);
+                : await session.call<RefreshResult>('data.refresh', { table: scope.table, expectedTableId: tableId, expectedTarget: target }, options);
             finish({ state: 'done', result });
         } catch (reason) {
             if (reason instanceof DOMException && reason.name === 'AbortError') finish({ state: 'canceled' });
@@ -84,6 +88,7 @@ interface RefreshProps {
 export function canRefresh(scope: Scope, refresh: DataRefresh, session: LiveSession | null,
     status: Status | undefined, capabilities: string[], disabled: boolean) {
     return !!session && !!status?.dataTarget && !status.sourceUnavailable && !disabled &&
+        (scope.kind === 'model' || !status.unsavedTables?.includes(scope.table)) &&
         capabilities.includes(scope.kind === 'model' ? 'model.refresh' : 'data.refresh') && !refresh.busy;
 }
 
@@ -95,6 +100,8 @@ export function RefreshButton({ scope, refresh, session, status, capabilities, d
     const remote = !!status?.dataTarget || mirror || status?.canReload === false;
     const hint = !remote ? 'Open a server model or enable workspace mode to refresh data.'
         : !capabilities.includes(method) ? 'Reopen the model with the latest Tomix session host to enable refresh.'
+        : !model && status?.unsavedTables?.includes(scope.table)
+            ? `Save${mirror ? ' and sync' : ''} this table before refreshing it.`
         : `${action} data on the ${mirror ? 'workspace mirror' : 'primary server'}`;
     return <button role={model ? 'menuitem' : undefined} title={hint} aria-label={`${action}…`}
         disabled={!canRefresh(scope, refresh, session, status, capabilities, disabled)}
@@ -108,7 +115,8 @@ export function RefreshReview({ refresh, session, status, capabilities, disabled
     const table = review?.scope.kind === 'table' ? review.scope.table : undefined;
     const validReview = review && review.session === session && review.mirror === !!status?.workspace &&
         sameTarget(review.target, status?.dataTarget) &&
-        (table === undefined || objects.some(object => object.type === 'Table' && object.name === table));
+        (table === undefined || (!status?.unsavedTables?.includes(table) &&
+            objects.some(object => object.type === 'Table' && object.name === table && object.id === review.tableId)));
     useEffect(() => {
         if (review && !validReview) cancelReview();
     }, [review, validReview, cancelReview]);
@@ -131,7 +139,7 @@ export function RefreshReview({ refresh, session, status, capabilities, disabled
             <button className="primary" disabled={!available} onClick={() => {
                 if (!available) return;
                 cancelReview();
-                void refresh.run(review.session, scope, review.target, review.mirror);
+                void refresh.run(review);
             }}>{action}</button>
         </div>
     </Modal>;
