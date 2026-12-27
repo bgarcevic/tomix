@@ -85,7 +85,13 @@ internal static class ErrorOutput
             var message = Styling.MarkupEscape(diagnostic.Message);
             errConsole.MarkupLine($"{label}: {message}");
 
-            if (!string.IsNullOrEmpty(diagnostic.Hint))
+            if (diagnostic.Code == "TOMIX_OBJECT_AMBIGUOUS" && diagnostic.Hint?.StartsWith("tx get ", StringComparison.Ordinal) == true)
+            {
+                errConsole.MarkupLine(Styling.Guidance($" {Styling.Glyphs.Arrow}Choose one partition to read its expression."));
+                var example = GetRenderer.Executable + diagnostic.Hint["tx".Length..];
+                Styling.WriteUnwrappedMarkupLine(errConsole, "    " + Styling.Value(example));
+            }
+            else if (!string.IsNullOrEmpty(diagnostic.Hint))
                 errConsole.MarkupLine($"  {Styling.Guidance($"→ {diagnostic.Hint}")}");
 
             if (diagnostic.NewErrors is { Count: > 0 } errors)

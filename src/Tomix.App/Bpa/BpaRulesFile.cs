@@ -66,7 +66,7 @@ internal sealed class BpaRulesFile
     [
         "Model", "Table", "CalculatedTable", "CalculationGroup", "CalculationItem",
         "Column", "DataColumn", "CalculatedColumn", "CalculatedTableColumn",
-        "Measure", "KPI", "Hierarchy", "Level", "Relationship", "Partition", "Perspective",
+        "Measure", "KPI", "Function", "Hierarchy", "Level", "Relationship", "Partition", "Perspective",
         "Culture", "DataSource", "ProviderDataSource", "StructuredDataSource",
         "NamedExpression", "ModelRole", "ModelRoleMember", "TablePermission", "Variation"
     ];

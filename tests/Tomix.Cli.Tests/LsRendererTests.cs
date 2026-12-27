@@ -62,6 +62,21 @@ public sealed class LsRendererTests
     }
 
     [Fact]
+    public void Levels_ShowOrdinalAndQualifiedColumn_WithPathAndDaxEscaping()
+    {
+        var level = new GetListObject("'O''Brien/Date'/Calendar/Year", "Year", ModelObjectKind.Level,
+            "Fiscal] Year", null, null, false, null, new Dictionary<ModelObjectKind, int>(),
+            new Dictionary<string, object?> { ["ordinal"] = 0 });
+
+        var output = AnsiCodes.Replace(RenderTables(level), "");
+
+        Assert.Contains("Ordinal", output);
+        var cells = TableRowCells(output, "Year");
+        Assert.Contains("0", cells);
+        Assert.Contains("'O''Brien/Date'[Fiscal]] Year]", cells);
+    }
+
+    [Fact]
     public void MeasureExpression_IsHighlighted()
     {
         var output = RenderTables(Measure("Sales", "SUM('Sales'[Amount])"));

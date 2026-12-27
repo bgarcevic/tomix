@@ -83,6 +83,13 @@ public sealed class DiffModelHandler
 
         var changes = new List<DiffChange>();
 
+        var leftName = left.Properties?.GetValueOrDefault(PropertyBagKeys.DatabaseName) ?? left.Name;
+        var rightName = right.Properties?.GetValueOrDefault(PropertyBagKeys.DatabaseName) ?? right.Name;
+        if (leftName != rightName)
+            changes.Add(new DiffChange("modified", "Model/.", "DatabaseName", leftName, rightName));
+        if (left.CompatibilityLevel != right.CompatibilityLevel)
+            changes.Add(new DiffChange("modified", "Model/.", "CompatibilityLevel", left.CompatibilityLevel, right.CompatibilityLevel));
+
         foreach (var path in leftObjects.Keys.Except(rightObjects.Keys, StringComparer.OrdinalIgnoreCase).Order())
         {
             var obj = leftObjects[path];
@@ -182,7 +189,10 @@ public sealed class DiffModelHandler
         if (!ignoreEngineComputedState
             || ((!IsEngineMaterialized(left) || !IsEngineMaterialized(right))
                 && !HasUninferredType(left) && !HasUninferredType(right)))
-            yield return ("Detail", left.Detail, right.Detail);
+        {
+            if (ComparableDetail(left) != ComparableDetail(right))
+                yield return ("Detail", left.Detail, right.Detail);
+        }
         yield return ("Expression", NormalizeExpression(left.Expression), NormalizeExpression(right.Expression));
         yield return ("Description", left.Description, right.Description);
         yield return ("IsHidden", left.Hidden, right.Hidden);
@@ -209,6 +219,21 @@ public sealed class DiffModelHandler
 
             yield return (descriptor.Header, oldValue, newValue);
         }
+    }
+
+    // TOM includes the active state at the end of a relationship's summary. Compare
+    // the rest so a simultaneous cardinality change still gets its own Detail row.
+    private static string? ComparableDetail(ModelObject obj)
+    {
+        if (obj.Kind != ModelObjectKind.Relationship || obj.Detail is not { } detail)
+            return obj.Detail;
+
+        return obj.Property(PropertyBagKeys.IsActive) switch
+        {
+            "true" when detail.EndsWith(", active)", StringComparison.Ordinal) => detail[..^", active)".Length],
+            "false" when detail.EndsWith(", inactive)", StringComparison.Ordinal) => detail[..^", inactive)".Length],
+            _ => detail
+        };
     }
 
     private static string? NormalizeExpression(string? value)

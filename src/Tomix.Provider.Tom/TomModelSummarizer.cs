@@ -99,6 +99,7 @@ public static class TomModelSummarizer
 
         var modelProps = new Dictionary<string, string>
         {
+            // The snapshot display name can come from the file or folder when the database is unnamed.
             [PropertyBagKeys.DatabaseName] = database.Name ?? "",
             [PropertyBagKeys.DatabaseId] = database.ID ?? "",
             [PropertyBagKeys.CompatibilityMode] = database.CompatibilityMode.ToString(),

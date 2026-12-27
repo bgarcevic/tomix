@@ -12,6 +12,14 @@ and the API surface that major versions protect.
 
 ### Added
 
+- `get Sales --query expression` reads the refresh policy source or the single partition's
+  expression. Tables gain a read-only `expression` field in JSON and CSV. An ambiguous query
+  lists the partition paths and suggests a command for the first one. Terminal
+  queries highlight M and DAX while redirected output stays plain.
+- `get` suggests commands to inspect table children, roles and KPIs. Hierarchy level lists
+  show ordinals and qualified column names.
+- `diff` reports database name and compatibility level changes. Relationship activation
+  changes now appear once as a boolean `IsActive` change.
 - Double-click an object to keep its tab open. Editing keeps it open too.
   Revert individual fields and open object actions directly from **Quick access**.
   Review the save destination and compare expression changes line by line.
@@ -61,6 +69,11 @@ and the API surface that major versions protect.
   individual overrides with the repeatable `--parameter Name=Value` and
   `--clear-parameter Name` options on `tx deploy` and `tx save`. The desktop
   and CLI share the remembered values for each mirror.
+
+### Fixed
+
+- `bpa run` now checks DAX functions, named expressions and hierarchy levels.
+  Unsupported scopes in loaded rules now produce a rule error that can block deployment.
 
 ## [0.16.0] - 2026-12-16
 

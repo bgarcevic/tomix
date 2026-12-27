@@ -191,6 +191,7 @@ internal sealed class GetCommand : ICommandModule
                 path,
                 Mode: unused ? GetMode.Unused : depsGiven ? GetMode.Deps : listing ? GetMode.List : GetMode.Auto,
                 Query: parseResult.GetValue(queryOption),
+                ExplicitModel: GlobalOptions.ModelValue(parseResult) ?? model,
                 TypeValue: parseResult.GetValue(typeOption),
                 All: parseResult.GetValue(allOption),
                 Where: where,
@@ -209,7 +210,7 @@ internal sealed class GetCommand : ICommandModule
                 {
                     resolvedPath = p;
                     var ok = SessionScope.TryResolveModel(
-                        _session, parseResult, GlobalOptions.ModelValue(parseResult) ?? model, _state, out var resolved, out exitCode);
+                        _session, parseResult, invocation.ExplicitModel, _state, out var resolved, out exitCode);
                     reference = resolved!;
                     return ok;
                 },

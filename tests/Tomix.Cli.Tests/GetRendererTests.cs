@@ -2,11 +2,12 @@ using Tomix.App.Get;
 using Tomix.Cli.Output;
 using Tomix.Core.Models;
 using Tomix.Core.Properties;
+using static Tomix.Cli.Tests.ConsoleCapture;
 
 namespace Tomix.Cli.Tests;
 
 /// <summary>
-/// The get properties view highlights DAX-bearing values and nothing else. Asserted on the
+/// The get text view highlights M and DAX expressions. Asserted on the
 /// true-color escape sequences because markup is consumed before the writer sees it.
 /// </summary>
 [Collection(ConsoleStateCollection.Name)]
@@ -15,6 +16,41 @@ public sealed class GetRendererTests
     private const string Function = "\x1b[38;5;12m";  // functions (bright blue)
     private const string Keyword = "\x1b[38;5;5m";   // keywords (magenta)
     private const string Reference = "\x1b[38;5;6m"; // measure references (cyan)
+
+    [Theory]
+    [InlineData("partition")]
+    [InlineData("policy")]
+    [InlineData("measure")]
+    public void ScalarExpression_HighlightsOnlyOnTerminal(string source)
+    {
+        // Exceed the simulated terminal width so an inserted line break would corrupt the literal.
+        var m = "let\n    Rows = Table.SelectRows(Source, each [X] = \"" + new string('a', 130) + "\")\nin Rows";
+        const string dax = "SUM('Sales'[Amount])";
+        var partition = new ModelObject("Part", ModelObjectKind.Partition, "Sales/Part", "import",
+            source == "policy" ? "Filtered" : m, null, false, null, []);
+        var obj = source == "measure" ? Cost(dax) : new ModelObject("Sales", ModelObjectKind.Table,
+            "Sales", null, null, null, false, null, [partition],
+            new Dictionary<string, string> { [PropertyBagKeys.RefreshPolicySourceExpression] = source == "policy" ? m : "" });
+        var expression = source == "measure" ? dax : m;
+        var result = new GetObjectResult(obj.Kind.ToString(), obj.Path,
+            new Dictionary<string, object?> { ["expression"] = expression }, obj);
+
+        string Read(bool terminal, string format = "text", bool noColor = false) => ConsoleCapture.Run(() =>
+        {
+            if (noColor)
+                Spectre.Console.AnsiConsole.Profile.Capabilities.ColorSystem = Spectre.Console.ColorSystem.NoColors;
+            GetRenderer.Render(result, format);
+            return 0;
+        }, captureAnsiConsole: true, forceAnsi: true, terminal: terminal).Stdout;
+
+        var raw = expression + Environment.NewLine;
+        Assert.Equal(raw, Read(terminal: false));
+        Assert.Equal(raw, Read(terminal: true, noColor: true));
+        Assert.Equal(raw, Read(terminal: true, format: "tmdl"));
+        var highlighted = Read(terminal: true);
+        Assert.Contains(Function + (source == "measure" ? "SUM" : "Table.SelectRows"), highlighted);
+        Assert.Equal(raw.ReplaceLineEndings(), StripAnsi(highlighted).ReplaceLineEndings());
+    }
 
     [Fact]
     public void DaxExpression_IsHighlighted()
@@ -77,6 +113,51 @@ public sealed class GetRendererTests
 
         Assert.Contains(Keyword + "meta", output);
         Assert.DoesNotContain(Reference, output);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TableSource_HighlightsMOnceAndPreservesBrackets(bool policy)
+    {
+        const string m = "Table.SelectRows(Source, each [X] > 0)";
+        var partition = new ModelObject("Part", ModelObjectKind.Partition, "Sales/Part", "import",
+            policy ? "Filtered" : m, null, false, null, []);
+        var table = new ModelObject("Sales", ModelObjectKind.Table, "Sales", null, null, null, false, null,
+            [partition], new Dictionary<string, string> { [PropertyBagKeys.RefreshPolicySourceExpression] = policy ? m : "" });
+
+        var output = Render(table, Catalog(table));
+
+        Assert.Contains(Function + "Table.SelectRows", output);
+        Assert.Single(StripAnsi(output).Split('\n'), line => line.Contains(m, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(ModelObjectKind.Role, "Roles/Sales team", "tx get 'Roles/Sales team/*' --type tablepermission", "tx get 'Roles/Sales team/Members'")]
+    [InlineData(ModelObjectKind.Measure, "Sales/Total", "tx get Sales/Total/KPI", null)]
+    [InlineData(ModelObjectKind.Kpi, "Sales/Total/KPI", "tx get Sales/Total --type measure", null)]
+    public void Hints_LinkToRelatedObjects(ModelObjectKind kind, string path, string first, string? second)
+    {
+        ModelObject Child(ModelObjectKind type, string name) =>
+            new(name, type, $"{path}/{name}", null, null, null, false, null, []);
+        ModelObject[] children = kind switch
+        {
+            ModelObjectKind.Role => [Child(ModelObjectKind.TablePermission, "Sales"), Child(ModelObjectKind.RoleMember, "Sam")],
+            ModelObjectKind.Measure => [Child(ModelObjectKind.Kpi, "KPI")],
+            _ => []
+        };
+        var obj = new ModelObject("Test", kind, path, null, null, null, false, null, children);
+        var result = new GetObjectResult(kind.ToString(), path, ModelPropertyCatalog.Project(obj), obj);
+
+        var captured = ConsoleCapture.Run(() => GetRenderer.RenderHint(result, all: false));
+
+        var visible = StripAnsi(captured.Stderr);
+        Assert.StartsWith(Environment.NewLine + "  ", visible);
+        Assert.Contains(first, visible);
+        var lines = GetRenderer.HintLines(result);
+        Assert.EndsWith(Styling.Bold(first), lines[0]);
+        if (second is not null)
+            Assert.Contains(second, visible);
     }
 
     private static string Render(
@@ -186,9 +267,6 @@ public sealed class GetRendererTests
 
     private static (string Key, object? Value)[] Catalog(ModelObject obj)
         => ModelPropertyCatalog.Project(obj).Select(p => (p.Key, p.Value)).ToArray();
-
-    private static string StripAnsi(string text)
-        => System.Text.RegularExpressions.Regex.Replace(text, "\x1b\\[[0-9;]*m", "");
 
     /// <summary>
     /// A fragment is the provider serializer's text (GetObjectResult.Script), printed as is: no

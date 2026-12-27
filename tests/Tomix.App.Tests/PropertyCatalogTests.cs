@@ -94,7 +94,7 @@ public sealed class PropertyCatalogTests
     [InlineData(ModelObjectKind.RefreshPolicy,
         "name,mode,rollingWindowGranularity,rollingWindowPeriods,incrementalGranularity,incrementalPeriods,incrementalPeriodsOffset,sourceExpression,pollingExpression,policyPartitions,issues")]
     [InlineData(ModelObjectKind.Table,
-        "name,description,isHidden,dataCategory,lineageTag,columns,measures,hierarchies,partitions,refreshPolicy,refreshPolicySourceExpression,refreshPolicyPollingExpression,noSelectionExpression,multipleOrEmptySelectionExpression,defaultDetailRowsExpression,isPrivate,excludeFromModelRefresh,excludeFromAutomaticAggregations,alternateSourcePrecedence,showAsVariationsOnly,systemManaged,directLakeIndexingBehavior,sourceLineageTag,precedence")]
+        "name,description,isHidden,dataCategory,lineageTag,columns,measures,hierarchies,partitions,refreshPolicy,refreshPolicySourceExpression,refreshPolicyPollingExpression,noSelectionExpression,multipleOrEmptySelectionExpression,defaultDetailRowsExpression,isPrivate,excludeFromModelRefresh,excludeFromAutomaticAggregations,alternateSourcePrecedence,showAsVariationsOnly,systemManaged,directLakeIndexingBehavior,sourceLineageTag,precedence,expression")]
     [InlineData(ModelObjectKind.Measure,
         "name,description,isHidden,expression,formatString,displayFolder,dataType,detailRowsExpression,formatStringExpression,kpi,kpiTargetExpression,kpiStatusExpression,kpiTrendExpression,lineageTag,dataCategory,isSimpleMeasure,sourceLineageTag")]
     [InlineData(ModelObjectKind.Kpi,
@@ -221,6 +221,12 @@ public sealed class PropertyCatalogTests
             ],
             projected.Keys.ToList());
         Assert.Equal("Omsætning", projected["translation:da-DK/caption"]);
+    }
+
+    [Fact]
+    public void Relationship_ActiveStateIsFirstClassInDiff()
+    {
+        Assert.True(ModelPropertyCatalog.For(ModelObjectKind.Relationship).Single(p => p.JsonKey == "isActive").Diffable);
     }
 
     [Fact]

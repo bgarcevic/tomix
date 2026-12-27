@@ -9,8 +9,7 @@ namespace Tomix.App.Bpa.Model;
 ///
 /// These are plain CLR objects built from a provider-agnostic <see cref="ModelSnapshot"/> by
 /// <see cref="BpaModelBuilder"/>. Only members that can be computed accurately from the snapshot
-/// are exposed; an expression that references a member we cannot populate simply fails to bind
-/// and that rule is skipped (never a false positive).
+/// are exposed. A reference to an unknown member produces a rule compilation error.
 /// </summary>
 public abstract class BpaObject
 {
@@ -186,8 +185,28 @@ public sealed class BpaTablePermission : BpaObject
     public IReadOnlyList<BpaDependsOnEntry> DependsOn { get; internal set; } = [];
 }
 
+public sealed class BpaFunction : BpaObject
+{
+    public string Expression => Source.Expression ?? "";
+}
+
+public sealed class BpaNamedExpression : BpaObject
+{
+    public string Expression => Source.Expression ?? "";
+    public string Kind { get; internal set; } = "";
+}
+
 public sealed class BpaHierarchy : BpaObject
 {
+    public BpaTable Table { get; internal set; } = null!;
+    public IReadOnlyList<BpaLevel> Levels { get; internal set; } = [];
+}
+
+public sealed class BpaLevel : BpaObject
+{
+    public int Ordinal { get; internal set; }
+    public BpaHierarchy Hierarchy { get; internal set; } = null!;
+    public BpaColumn? Column { get; internal set; }
 }
 
 /// <summary>A calculation item within a calculation group (DAX-bearing, like a measure).</summary>
@@ -229,6 +248,9 @@ public sealed class BpaModel
     public IReadOnlyList<BpaTablePermission> AllTablePermissions { get; internal set; } = [];
     public IReadOnlyList<BpaDataSource> DataSources { get; internal set; } = [];
     public IReadOnlyList<BpaPerspective> Perspectives { get; internal set; } = [];
+    public IReadOnlyList<BpaFunction> Functions { get; internal set; } = [];
+    public IReadOnlyList<BpaNamedExpression> Expressions { get; internal set; } = [];
+    public IReadOnlyList<BpaLevel> AllLevels { get; internal set; } = [];
     public IReadOnlyList<BpaHierarchy> Hierarchies { get; internal set; } = [];
     public string DefaultPowerBIDataSourceVersion { get; internal set; } = "";
 

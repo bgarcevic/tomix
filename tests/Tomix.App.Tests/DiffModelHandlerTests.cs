@@ -12,6 +12,50 @@ namespace Tomix.App.Tests;
 public sealed class DiffModelHandlerTests
 {
     [Fact]
+    public async Task ModelFacts_UseTypedValuesOnTheRoot()
+    {
+        var changes = await Diff(new("Before", 1500, []), new("After", 1601, []));
+
+        Assert.Equal([
+            new DiffChange("modified", "Model/.", "DatabaseName", "Before", "After"),
+            new DiffChange("modified", "Model/.", "CompatibilityLevel", 1500, 1601)
+        ], changes);
+    }
+
+    [Fact]
+    public async Task UnnamedDatabases_IgnoreFolderNames()
+    {
+        using var dir = new TempDir();
+        var left = SampleModel.CopyTo(dir, "before");
+        var right = SampleModel.CopyTo(dir, "after");
+        var result = await new DiffModelHandler([new Tomix.Provider.Tmdl.TmdlModelProvider()])
+            .HandleAsync(new(new(left), new(right)), CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Empty(result.Data!.Changes);
+    }
+
+    [Theory]
+    [InlineData("many-to-one", false)]
+    [InlineData("one-to-one", true)]
+    public async Task Relationship_ActiveFlipIsReportedOnce_AndPreservesCardinalityChanges(string cardinality, bool detailChanged)
+    {
+        static ModelSnapshot Relationship(string cardinality, bool active)
+        {
+            const string name = "Sales[Key] -> Customers[Key]";
+            var detail = $"{name} ({cardinality}, {(active ? "active" : "inactive")})";
+            var obj = new ModelObject(name, ModelObjectKind.Relationship, "Relationships/r", detail,
+                null, null, false, null, [], new Dictionary<string, string> { [PropertyBagKeys.IsActive] = active ? "true" : "false" });
+            return new("Test", 1601, [obj]);
+        }
+
+        var changes = await Diff(Relationship("many-to-one", true), Relationship(cardinality, false));
+
+        Assert.Contains(new DiffChange("modified", "Relationship/Relationships/r", "IsActive", true, false), changes);
+        Assert.Equal(detailChanged ? 1 : 0, changes.Count(c => c.Path == "Detail"));
+    }
+
+    [Fact]
     public async Task HandleAsync_ReportsCatalogDiffableChanges()
     {
         var left = Snapshot(measureBag: new Dictionary<string, string>

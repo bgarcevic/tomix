@@ -1,5 +1,6 @@
 using Tomix.App.Bpa;
 using Tomix.App.Dax;
+using Tomix.App.Diagnostics;
 using Tomix.Core.Bpa;
 using Tomix.Core.Configuration;
 using Tomix.Core.Models;
@@ -311,21 +312,7 @@ internal static class BpaRunView
                 kept.Add(source[i]);
         }
 
-        return "tx " + string.Join(" ", kept.Concat(extra).Select(QuoteToken));
-    }
-
-    /// <summary>Quotes a command argument literally for the host shell used by <c>tx</c> hints.</summary>
-    internal static string QuoteToken(string token)
-    {
-        if (token.Length > 0 && token.All(c => char.IsAsciiLetterOrDigit(c)
-            || c is '_' or '-' or '.' or '/' or ':' or '='))
-            return token;
-
-        // Single quotes suppress variable and command expansion in both PowerShell and POSIX
-        // shells. Their embedded-quote escaping differs, so use the host platform's syntax.
-        return OperatingSystem.IsWindows()
-            ? "'" + token.Replace("'", "''") + "'"
-            : "'" + token.Replace("'", "'\\''") + "'";
+        return "tx " + string.Join(" ", kept.Concat(extra).Select(CommandHint.QuoteToken));
     }
 
     private const int FixValueWidth = 60;

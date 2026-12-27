@@ -1,5 +1,6 @@
 using Tomix.App.Dax;
 using Tomix.Core.Models;
+using Tomix.Core.Properties;
 
 namespace Tomix.App.M;
 
@@ -18,6 +19,11 @@ public static class MExpressions
 
     /// <summary>Whether <paramref name="text"/> is <paramref name="obj"/>'s M expression.</summary>
     public static bool IsMValue(ModelObject obj, string text)
-        => IsMExpression(obj.Kind, obj.Detail) &&
-           string.Equals(obj.Expression, text, StringComparison.Ordinal);
+        => obj.Kind switch
+        {
+            ModelObjectKind.Table => text == obj.Property(PropertyBagKeys.RefreshPolicySourceExpression)
+                || text == obj.Property(PropertyBagKeys.RefreshPolicyPollingExpression),
+            ModelObjectKind.RefreshPolicy => text == obj.PolicyInfo?.SourceExpression || text == obj.PolicyInfo?.PollingExpression,
+            _ => IsMExpression(obj.Kind, obj.Detail) && text == obj.Expression
+        };
 }

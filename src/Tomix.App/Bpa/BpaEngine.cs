@@ -8,9 +8,8 @@ namespace Tomix.App.Bpa;
 /// <summary>
 /// Evaluates Best-Practice-Analyzer rules against a model snapshot. Each rule's
 /// <c>Expression</c> (a Dynamic-LINQ predicate) is evaluated generically against an
-/// adapter object model (<see cref="BpaModel"/>) — there is no per-rule hardcoded logic, so any
-/// rule expressed in the <c>bpa-rules.json</c> format is honored. A rule whose expression cannot
-/// be evaluated against the available metadata is skipped (never a false positive).
+/// adapter object model (<see cref="BpaModel"/>). Unsupported scopes and expressions that
+/// cannot be evaluated produce rule errors.
 /// </summary>
 public sealed class BpaEngine
 {
@@ -84,33 +83,44 @@ public sealed class BpaEngine
             return;
         }
 
-        // Evaluate the rule only over objects whose actual ObjectType is one of the rule's
-        // scope tokens — e.g. a rule scoped to CalculatedColumn must not see DataColumns. Clean
-        // matches are always emitted; a compile/eval failure is surfaced as a diagnostic sentinel
-        // alongside them (the rule is not aborted — other scopes still run).
-        void Eval<T>(string scopeLabel, IEnumerable<T> items) where T : BpaObject
+        // A supported scope with no matching objects is clean. A token no adapter handles
+        // is a rule error, even if the rule also names scopes that we can evaluate.
+        var remaining = new HashSet<string>(rule.Scope, StringComparer.OrdinalIgnoreCase);
+        void Eval<T>(string scopeLabel, IReadOnlyList<T> items, params ReadOnlySpan<string> subtypes) where T : BpaObject
         {
-            var scoped = items.Where(o => MatchesScope(rule.Scope, o)).ToList();
-            if (scoped.Count == 0)
+            var selected = remaining.Remove(scopeLabel);
+            foreach (var subtype in subtypes)
+                selected |= remaining.Remove(subtype);
+            if (!selected || items.Count == 0)
                 return;
 
-            EmitOutcome(rule, scopeLabel, _evaluator.Evaluate(rule.Expression!, scoped), o => o.Source, pathFilter, results);
+            // Multiple tokens can match the same object (Measure and KPI, for example).
+            if (!subtypes.IsEmpty)
+                items = items.Where(o => MatchesScope(rule.Scope, o)).ToList();
+
+            EmitOutcome(rule, scopeLabel, _evaluator.Evaluate(rule.Expression!, items), o => o.Source, pathFilter, results);
         }
 
-        Eval("Measure", model.AllMeasures);
-        Eval("Column", model.AllColumns);
-        Eval("Table", model.Tables);
+        Eval("Measure", model.AllMeasures, "KPI");
+        Eval("Column", model.AllColumns, "DataColumn", "CalculatedColumn", "CalculatedTableColumn");
+        Eval("Table", model.Tables, "CalculatedTable", "CalculationGroup");
         Eval("Relationship", model.Relationships);
         Eval("Partition", model.AllPartitions);
         Eval("ModelRole", model.Roles);
         Eval("CalculationItem", model.AllCalculationItems);
         Eval("TablePermission", model.AllTablePermissions);
-        Eval("DataSource", model.DataSources);
+        Eval("DataSource", model.DataSources, "ProviderDataSource", "StructuredDataSource");
         Eval("Perspective", model.Perspectives);
         Eval("Hierarchy", model.Hierarchies);
+        Eval("Level", model.AllLevels);
+        Eval("Function", model.Functions);
+        Eval("NamedExpression", model.Expressions);
 
-        if (rule.Scope.Any(s => Eq(s, "Model")))
+        if (remaining.Remove("Model"))
             EmitOutcome(rule, "Model", _evaluator.Evaluate(rule.Expression!, new[] { model }), _ => model.Source, pathFilter, results);
+
+        foreach (var token in remaining)
+            results.Add(BpaResult.Sentinel(BpaResultKind.CompilationError, rule, "Unsupported rule scope.", token));
     }
 
     /// <summary>
@@ -205,16 +215,9 @@ public sealed class BpaEngine
         BpaTable => (Eq(token, "Table") && !IsCalculatedTable(obj) && !IsCalculationGroup(obj))
             || (Eq(token, "CalculatedTable") && IsCalculatedTable(obj))
             || (Eq(token, "CalculationGroup") && IsCalculationGroup(obj)),
-        BpaCalculationItem => Eq(token, "CalculationItem"),
         BpaDataSource ds => Eq(token, "DataSource")
             || (Eq(token, "StructuredDataSource") && Eq(ds.Type, "Structured"))
             || (Eq(token, "ProviderDataSource") && Eq(ds.Type, "Provider")),
-        BpaPerspective => Eq(token, "Perspective"),
-        BpaHierarchy => Eq(token, "Hierarchy"),
-        BpaRelationship => Eq(token, "Relationship"),
-        BpaPartition => Eq(token, "Partition"),
-        BpaRole => Eq(token, "ModelRole"),
-        BpaTablePermission => Eq(token, "TablePermission"),
         _ => false
     };
 

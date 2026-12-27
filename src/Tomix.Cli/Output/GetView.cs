@@ -65,6 +65,11 @@ internal sealed record GetView(
             if (key == "name" && IsRedundantName(value, title))
                 continue;
 
+            // The table shortcut repeats the policy source already shown under its own key.
+            if (key == "expression" && result.Object.Kind == ModelObjectKind.Table
+                && !string.IsNullOrWhiteSpace(result.Object.Property(PropertyBagKeys.RefreshPolicySourceExpression)))
+                continue;
+
             if (!isDefault)
                 properties.Add(new GetViewRow(key, value, IsDefault: false));
             else if (descriptor is { Writable: true })

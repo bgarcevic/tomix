@@ -16,6 +16,19 @@ namespace Tomix.Cli.Tests;
 /// </remarks>
 internal static class ConsoleCapture
 {
+    private sealed class TerminalOutput(TextWriter writer) : IAnsiConsoleOutput
+    {
+        public TextWriter Writer => writer;
+        public bool IsTerminal => true;
+        public int Width => 120;
+        public int Height => 40;
+        public void SetEncoding(System.Text.Encoding encoding) { }
+    }
+
+    /// <summary>Remove ANSI styles for visible-text assertions while preserving spaces and line breaks.</summary>
+    internal static string StripAnsi(string text)
+        => System.Text.RegularExpressions.Regex.Replace(text, "\x1b\\[[0-9;]*m", "");
+
     /// <param name="ExitCode">What <paramref name="run"/> returned, or 0 for the void overload.</param>
     internal readonly record struct Captured(int ExitCode, string Stdout, string Stderr);
 
@@ -31,7 +44,8 @@ internal static class ConsoleCapture
     /// With <paramref name="captureAnsiConsole"/>, emit true-color ANSI escapes instead of
     /// stripping color. Use when a test asserts on styling, not just text.
     /// </param>
-    public static Captured Run(Func<int> run, bool captureAnsiConsole = false, bool forceAnsi = false)
+    /// <param name="terminal">Simulate a terminal for renderers that distinguish it from a pipe.</param>
+    public static Captured Run(Func<int> run, bool captureAnsiConsole = false, bool forceAnsi = false, bool terminal = false)
     {
         var stdout = new StringWriter();
         var stderr = new StringWriter();
@@ -44,7 +58,7 @@ internal static class ConsoleCapture
         if (captureAnsiConsole)
             AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings
             {
-                Out = new AnsiConsoleOutput(stdout),
+                Out = terminal ? new TerminalOutput(stdout) : new AnsiConsoleOutput(stdout),
                 Ansi = forceAnsi ? AnsiSupport.Yes : AnsiSupport.Detect,
                 ColorSystem = forceAnsi ? ColorSystemSupport.TrueColor : ColorSystemSupport.Detect
             });

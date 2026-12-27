@@ -1,5 +1,6 @@
 using System.CommandLine;
 using Spectre.Console;
+using Tomix.App.Diagnostics;
 using Tomix.App.Mutations;
 using Tomix.App.Rm;
 using Tomix.App.State;
@@ -378,5 +379,5 @@ internal sealed class RmCommand : ICommandModule
             .Where(t => t is not ("--force" or "-f") && !flags.Contains(t))
             .Concat(flags)
             .Append("--save")
-            .Select(BpaRunView.QuoteToken));
+            .Select(CommandHint.QuoteToken));
 }
